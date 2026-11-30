@@ -1845,10 +1845,13 @@
   UI.modeMix = function (g) {
     const B = CM.DATA.bg; if (!B || !B.modes) return null;
     const t = g.year(), y0 = CFG.START.y, y1 = 2030, W = 320, H = 96;
+    const busShare = B.busShare?.length ? B.busShare : null;
     const at = function (y) {
       const out = B.modes.map(function (m) { return { id: m.id, name: m.name, color: m.color, v: U.interp(m.share, y) }; });
-      const road = Math.max(0, 1 - out.reduce(function (s, m) { return s + m.v; }, 0)), bus = road * U.interp(B.busShare, y);
-      out.push({ id: 'bus', name: '公共汽车', color: '#c8102e', v: bus }, { id: 'car', name: '小汽车与货车', color: '#8a93a0', v: road - bus });
+      const road = Math.max(0, 1 - out.reduce(function (s, m) { return s + m.v; }, 0));
+      const bus = busShare ? road * U.interp(busShare, y) : 0;
+      if (busShare) out.push({ id: 'bus', name: '公共汽车', color: '#c8102e', v: bus });
+      out.push({ id: 'car', name: '小汽车与货车', color: '#8a93a0', v: road - bus });
       return out;
     };
     const years = []; for (let y = y0; y <= y1; y += 2) years.push(y);
@@ -1865,9 +1868,10 @@
       for (let i = 0; i < years.length; i++) base[i] = top[i];
     }
     const cx = X(U.clamp(t, y0, y1));
+    const ticks = (y0 < 1914 ? [1914, 1945, 1981, 2020] : [1990, 2000, 2010, 2020]).filter(function (y) { return y > y0 + 4; });
     const svg = '<svg viewBox="0 -2 ' + W + ' ' + (H + 16) + '" class="era-mix" role="img">' + paths +
       '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="0" y2="' + H + '" stroke="#17202c" stroke-width="1.4"/>' +
-      [1914, 1945, 1981, 2020].map(function (y) { return '<text x="' + X(y).toFixed(1) + '" y="' + (H + 11) + '" text-anchor="middle" font-size="9" fill="currentColor" opacity=".6">' + y + '</text>'; }).join('') + '</svg>';
+      ticks.map(function (y) { return '<text x="' + X(y).toFixed(1) + '" y="' + (H + 11) + '" text-anchor="middle" font-size="9" fill="currentColor" opacity=".6">' + y + '</text>'; }).join('') + '</svg>';
     const now = at(t), keep = CM.Eras.bg(t);
     return h('div', { class: 'era-mixbox' }, h('div', { html: svg }),
       h('div', { class: 'era-chips' }, now.map(function (m) { return h('span', { class: 'chip' }, h('i', { class: 'era-mixdot', style: { background: m.color } }), m.name + ' ' + U.fmtPct(m.v, 0)); })),
