@@ -6,6 +6,10 @@
   // 随地图切换的配置项：格网、起始日期、人口增长、货币与价格基年、建设与运营成本、票价、财政、城市经济、出行选择与道路参数
   const CFG_KEYS = ['W', 'H', 'ZONE', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'economy', 'macro', 'choice', 'road', 'workWeek'];
   const GZ_CFG = {}; for (const k of CFG_KEYS) GZ_CFG[k] = k === 'START' ? Object.assign({}, CFG.START) : CFG[k];
+  GZ_CFG.growth = Object.assign({}, GZ_CFG.growth, {
+    popCurve: [[1990, 4.1e6], [1995, 5.0e6], [2000, 6.9e6], [2005, 8.4e6], [2010, 10.3e6], [2015, 12.0e6], [2020, 14.0e6], [2030, 15.4e6], [2045, 16.3e6], [2070, 16.9e6], [2300, 17.3e6]],
+    jobsRatio: [[1990, 0.5], [2000, 0.55], [2010, 0.59], [2020, 0.62], [2030, 0.63]],
+  });
   // 出行选择参数按「发展阶段对应年份」平移并按本城货币缩放：devOffset 为广州曲线年份减本城年份，money 为本城货币相对广州曲线的倍数
   const shift = function (curve, off, k) { return curve.map(function (p) { return [p[0] - off, p[1] * (k || 1)]; }); };
   CM.deriveChoice = function (off, money) {
@@ -20,20 +24,24 @@
     gz: {
       id: 'gz', name: '广州', title: '广州 · 1990', sub: '真实地理 · 1990 年起 · 人民币',
       desc: '从 1990 年尚无地铁的广州开始：珠江水系、道路与桥梁、街道边界和地标都来自真实地理，区域按历史年份逐步开放，并有参考广州地铁发展的历史任务。',
-      facts: [['范围', '30 km × 36 km'], ['起始', '1990 年'], ['人口', '约 328 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
-      // 第 2 版（v2.1）：向北扩大 16 格到同和、京溪，向南扩大 32 格到市桥与广州南站；旧存档载入时迁移（见 extentMigration）
-      modes: ['challenge', 'free'], kind: 'real', mapVersion: 2, scenario: 'gz-1990',
-      extent: { from: 1, dx: 0, dy: 16, oldW: 120, oldH: 96, note: '地图向北扩大到同和、京溪，向南扩大到市桥与广州南站',
+      facts: [['范围', '38 km × 57 km'], ['起始', '1990 年'], ['人口', '约 410 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
+      // 第 2 版（v2.1）：向北扩大 16 格到同和、京溪，向南扩大 32 格到市桥与广州南站；
+      // 第 3 版（v2.9）：向北扩大 80 格到新白云机场与花都城区，向东扩大 32 格到知识城、永和与新塘西缘，向南扩大 4 格。旧存档载入时依次迁移（见 extentMigration）
+      modes: ['challenge', 'free'], kind: 'real', mapVersion: 3, scenario: 'gz-1990',
+      extent: [{ from: 1, dx: 0, dy: 16, oldW: 120, oldH: 96, newW: 120, newH: 144, note: '地图向北扩大到同和、京溪，向南扩大到市桥与广州南站',
         oldRegionIds: ['bys', 'hls', 'airport', 'oldcity', 'cbd', 'tianhe_w', 'sanyuanli', 'fangcun', 'haizhu_n', 'huangpu', 'changzhou', 'kaifaqu', 'tianhe_e', 'haizhu_s', 'tianhe_n', 'baiyun_n', 'baiyun_w', 'tonghe', 'panyu_n', 'pazhou', 'guanzhou', 'longdong', 'tianhe_ne', 'unicity', 'luogang', 'foshan', 'panyu_e', 'outer'],
         oldLandmarkIds: ['zsjnt', 'zhl', 'cjc', 'gxs', 'lrs', 'hss', 'wxg', 'sssx', 'sm', 'nyw', 'njs', 'lsly', 'hhg', 'yxst', 'hpjx', 'sysu', 'scut', 'jnu', 'thty', 'gzzhan', 'gzdz', 'tcity', 'citic', 'xhyyt', 'gdmsg', 'pzhz', 'bycc', 'gzt', 'ifc', 'opera', 'gdmus', 'gzlib', 'ctf'] },
+      { from: 2, dx: 0, dy: 80, oldW: 120, oldH: 144, newW: 152, newH: 228, eventInsert: { index: 12, count: 5 }, note: '地图向北扩大到新白云机场与花都城区，向东扩大到知识城、永和与新塘西缘',
+        oldRegionIds: ['bys', 'hls', 'airport', 'oldcity', 'cbd', 'tianhe_w', 'sanyuanli', 'fangcun', 'haizhu_n', 'huangpu', 'changzhou', 'kaifaqu', 'tianhe_e', 'haizhu_s', 'tianhe_n', 'baiyun_n', 'baiyun_w', 'tonghe', 'panyu_n', 'pazhou', 'guanzhou', 'longdong', 'tianhe_ne', 'unicity', 'luogang', 'foshan', 'panyu_e', 'outer'],
+        oldLandmarkIds: ['zsjnt', 'zhl', 'cjc', 'gxs', 'lrs', 'hss', 'wxg', 'sssx', 'sm', 'nyw', 'njs', 'lsly', 'hhg', 'yxst', 'hpjx', 'sysu', 'scut', 'jnu', 'thty', 'gzzhan', 'gzdz', 'tcity', 'citic', 'xhyyt', 'gdmsg', 'pzhz', 'bycc', 'gzt', 'ifc', 'opera', 'gdmus', 'gzlib', 'ctf', 'gznz'] }],
       // 地图选择页：地区、一句话特色、介绍、特色卡、大事年表、难度（1–4）
       region: '中国内地', tagline: '珠江两岸，从第一条线开始', difficulty: 2, tags: ['无地铁开局', '越江', '新区开放'],
       intro: '1990 年的广州还没有一公里地铁。老城的街巷挤满公交与自行车，天河才刚刚起步，珠江新城仍是一片农田。你要在老城与天河之间画下第一条线，再跟着城市一路向东、向南跨过珠江。',
-      features: [['bridge', '珠江越江', '珠江把城市分成两岸，越江段可以建隧道或桥梁'], ['map', '27 个片区逐年开放', '珠江新城、番禺、大学城按真实年份开放'], ['building', '33 处真实地标', '中山纪念堂、广州塔、东塔按落成年份出现'], ['flag', '7 项历史任务', '参考广州地铁的发展需求，不要求复刻真实线路']],
+      features: [['bridge', '珠江越江', '珠江把城市分成两岸，越江段可以建隧道或桥梁'], ['map', '35 个片区逐年开放', '珠江新城、番禺、大学城、花都与知识城按真实年份开放，新白云机场在图内'], ['building', '33 处真实地标', '中山纪念堂、广州塔、东塔按落成年份出现'], ['flag', '7 项历史任务', '参考广州地铁的发展需求，不要求复刻真实线路']],
       highlights: [[1993, '珠江新城开始规划'], [1996, '广州东站建成'], [2000, '番禺撤市设区'], [2004, '新白云机场与大学城启用'], [2010, '亚运会，广州塔落成']],
       geo: CM.GEO, data: Object.assign({}, CM.DATA),
       cfg: GZ_CFG,
-      cam: { cx: 30, cy: 57, zoom: 18 },
+      cam: { cx: 30, cy: 137, zoom: 18 },   // v2.9 地图向北扩大 80 格，镜头仍对准老城
     },
   };
   // 其他地图（教程与新增城市）由各自的数据文件登记为 CM.MAP_LIST；未写的配置项沿用广州样本
@@ -48,7 +56,12 @@
     const cfg = Object.assign({}, GZ_CFG);
     if (m.econ) Object.assign(cfg, CM.deriveChoice(m.econ.devOffset || 0, m.econ.money || 1));
     Object.assign(cfg, m.cfg);
-    if (m.cfg.ZONE == null) cfg.ZONE = autoZone(cfg.W, cfg.H);
+    if (m.cfg.ZONE == null) cfg.ZONE = ['gz2', 'sh2', 'wlmq'].includes(m.id) ? autoZone(cfg.W, cfg.H) : 4;
+    // 超大型站（v2.7）：各图的造价与运营费表只写到大型，按大型的倍数补齐（造价约 1.6 倍、运营费约 1.7 倍）。
+    // 早期巴黎、伦敦的单价很小，这里保留有效数字而不是小数位，否则会被舍成 0
+    { const CS = cfg.cost && cfg.cost.station, OP = cfg.ops && cfg.ops.stationDaily;
+      if (CS) for (const t in CS) if (CS[t].XL == null) { const v = CS[t].L * 1.6; CS[t].XL = v >= 100 ? Math.round(v / 100) * 100 : +v.toPrecision(3); }
+      if (OP && OP.XL == null) OP.XL = +(OP.L * 1.7).toPrecision(3); }
     // 城市经济：只在真实城市启用；没有专门参数的真实地图使用通用参数（'auto'），教程等虚构地图不启用
     cfg.macro = m.kind === 'real' ? (m.cfg.macro || 'auto') : null;
     m.cfg = cfg;
@@ -73,11 +86,17 @@
       const railNames = function (s) { s = strip(s); return [s, s.replace(/火车站$|站$/, ''), s.replace(/站$/, '')]; };
       for (const lm of m.data.landmarks || []) if (lm.kind === 'rail') { const b = near(railNames(lm.name), 1, lm.x, lm.y, 3.2); if (b && b.d > 0.4) { lm.x = b.x; lm.y = b.y; } }
       for (const f of m.data.facilities || []) if (f.at && f.t === 'rail') { const b = near(railNames(f.n), 1, f.at[0], f.at[1], 3.6); if (b && b.d > 0.4) f.at = [b.x, b.y]; }
-      const anchors = function (list) { for (const a of list || []) { const b = near([strip(a.name), strip(a.name).replace(/一带$/, '')], 0, a.x, a.y, 3) || near(railNames(a.name), 1, a.x, a.y, 3); if (b && b.d > 0.4) { a.x = b.x; a.y = b.y; } } };
+      // v2.6.1 玩家反馈（任务地点标错）：半径放宽到 3 km，括号里写的地名也算（如「老城（公园前）」）
+      const inner = function (s) { const q = /（([^（）·、—]+)）/.exec(String(s)); return q ? [q[1].replace(/一带$/, '')] : []; };
+      const anchors = function (list) { for (const a of list || []) { const names = [strip(a.name), strip(a.name).replace(/一带$/, '')].concat(inner(a.name)), b = near(names, 0, a.x, a.y, 12) || near(railNames(a.name), 1, a.x, a.y, 12); if (b && b.d > 0.4) { a.x = b.x; a.y = b.y; } } };
       for (const t of (m.data.histTasks || []).concat(m.data.dynTasks || [])) anchors(t.anchors);
       for (const e of m.data.eras || []) for (const t of e.goals || []) anchors(t.anchors);
     }
   })();
+  // 城市特色机制（traits.js）：展开成底层字段。广州是开局默认地图，useMap 不会再切换，要同步到当前配置
+  for (const id in MAPS) if (CM.Traits) CM.Traits.compile(MAPS[id]);
+  Object.assign(CM.DATA, MAPS.gz.data);
+  for (const k of CFG_KEYS) if (k !== 'START') CFG[k] = MAPS.gz.cfg[k];
   // 地图范围扩展的存档迁移（地图版本升级）：spec = { from, dx, dy, oldW, oldH, oldRegionIds, oldLandmarkIds, note }。
   // dx / dy 为新格网中原地图左上角的位置（格，须为交通小区边长 4 的倍数，投影系数不变）。只改解析出的存档副本：
   //  · 城市逐格数据放入新格网对应位置，新增范围标记为待生成（载入时按存档年份生成，见 City.fillNewCells）；
@@ -113,34 +132,133 @@
       }
       const fill = new Uint8Array(W * H).fill(1);
       for (let j = 0; j < oH; j++) { if (prevFill && prevFill.length === oW * oH) fill.set(prevFill.subarray(j * oW, (j + 1) * oW), (j + dy) * W + dx); else fill.fill(0, (j + dy) * W + dx, (j + dy) * W + dx + oW); }
-      C.fillNew = U.packTyped(fill, 'u8'); if (!prevFill) C.fillYear = p.clock.y;
+      C.fillNew = U.packTyped(fill, 'u8');
+      if (!prevFill) {
+        C.fillYear = p.clock.y;
+        C.fillT = p.clock.y + ((p.clock.m || 1) - 1) / 12;
+      }
       if (!C.regionIds) C.regionIds = spec.oldRegionIds;
       if (!C.landmarkIds) C.landmarkIds = spec.oldLandmarkIds;
+      // 扩图新事件排在机制库生成的事件之前时，按旧序号迁移已结算事件和对应的纪事编号。
+      if (spec.eventInsert && (spec.eventInsert.beforeRules == null || (p.rulesRevision || 0) < spec.eventInsert.beforeRules)) {
+        const { index, count } = spec.eventInsert;
+        const shift = function (key) { return Number(key) >= index ? String(Number(key) + count) : key; };
+        const eventId = function (id) { return typeof id === 'string' ? id.replace(/^ev-(\d+)$/, function (_, key) { return 'ev-' + shift(key); }) : id; };
+        if (p.firedEvents) p.firedEvents = Object.fromEntries(Object.entries(p.firedEvents).map(function ([key, value]) { return [shift(key), value]; }));
+        if (p.milestones) {
+          if (p.milestones.done) p.milestones.done = Object.fromEntries(Object.entries(p.milestones.done).map(function ([key, value]) { return [eventId(key), value]; }));
+          for (const entry of p.milestones.list || []) entry.id = eventId(entry.id);
+        }
+      }
       // 坐标平移
       // 车站的上次付费选址（site）随坐标一起平移，否则迁移后的微调会被误算为搬迁
       const sh = function (o) { if (o && typeof o.x === 'number') { o.x += dx; o.y += dy; } if (o && Array.isArray(o.site)) o.site = [o.site[0] + dx, o.site[1] + dy]; };
-      for (const id in p.net.stations) sh(p.net.stations[id]);
-      for (const id in p.net.segments) { const s = p.net.segments[id]; if (s.pts) s.pts = s.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; }); }
+      // 回放里的已拆除设施与现存线网一起迁移，日期和线路归属记录不变。
+      for (const net of [p.net, p.netGone]) if (net) {
+        for (const station of Object.values(net.stations)) {
+          sh(station);
+          const target = station.feeder?.bus?.target;
+          if (Array.isArray(target)) { target[0] += dx; target[1] += dy; }
+        }
+        for (const transfer of net.community?.transfers || []) {
+          transfer.pts = transfer.pts.map(([x, y]) => [x + dx, y + dy]);
+          if (transfer.anchor) transfer.anchor = [transfer.anchor[0] + dx, transfer.anchor[1] + dy];
+        }
+        for (const contract of net.community?.services || []) sh(contract);
+        for (const id in net.segments) { const s = net.segments[id]; if (s.pts) s.pts = s.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; }); }
+      }
+      const ir = p.impactReport;
+      if (ir) for (const k of ['stations', 'hot', 'roads', 'roadsWorse']) for (const o of ir[k] || []) if (o && typeof o.x === 'number' && typeof o.y === 'number') { o.x += dx; o.y += dy; }
+      delete p.congRef;
+      // 考古调查按格号去重，发现的位置也跟随格网移动。
+      if (p.digs) p.digs = Object.fromEntries(Object.entries(p.digs).map(function ([key, value]) {
+        const cell = Number(key);
+        return [((cell / oW | 0) + dy) * W + cell % oW + dx, value];
+      }));
+      for (const find of p.finds || []) { find.x += dx; find.yy += dy; }
       // 片区编号
       const oZW = oW / ZN, nZW = W / ZN, zmap = function (z) { return ((z / oZW) | 0) * nZW + (z % oZW) + dx / ZN + (dy / ZN) * nZW; };
-      const fixTask = function (t) { if (!t) return; if (t.anchors) t.anchors.forEach(sh); if (typeof t.zone === 'number') t.zone = zmap(t.zone); if (typeof t.coolKey === 'string') t.coolKey = t.coolKey.replace(/^(cong|cov):(\d+)$/, function (s0, a, z) { return a + ':' + zmap(+z); }); };
-      const T = p.tasks;
-      for (const list of [T.active, T.done, T.failed]) (list || []).forEach(fixTask);
-      if (T.cool) { const nc = {}; for (const k in T.cool) nc[k.replace(/^(cong|cov):(\d+)$/, function (s0, a, z) { return a + ':' + zmap(+z); })] = T.cool[k]; T.cool = nc; }
+      const shiftCool = function (key) {
+        return key.replace(/^at:(-?[\d.]+),(-?[\d.]+)$/, (s, x, y) => 'at:' + (+x + dx).toFixed(1) + ',' + (+y + dy).toFixed(1));
+      };
+      migrateZoneRefs(p, zmap, sh, shiftCool);
       // 城市经济：载入后按新增范围调整统计口径（连续迁移时原范围随后续步骤平移）
       if (p.macro) { const ar = p.macro.areaRebase; if (ar && ar.oldBox && from > from0) { ar.oldBox[0] += dx; ar.oldBox[1] += dy; } else p.macro.areaRebase = { from: from, oldBox: [dx, dy, oW, oH] }; }
       const prevNote = p.mapUpgrade && from > from0 ? p.mapUpgrade.note : '';
       p.mapUpgrade = { from: from0, to: m.mapVersion, at: [p.clock.y, p.clock.m, p.clock.d], note: (prevNote ? prevNote + '；' : '') + (spec.note || '') };
     }
   }
+  // 地图平移与小区细分共用存档里的小区引用。细分不移动格坐标或按坐标记录的冷却。
+  function migrateZoneRefs(p, zmap, move = () => {}, shiftCool = key => key) {
+    const taskKey = key => key.replace(/^(cong|cov):(\d+)$/, (_, kind, z) => kind + ':' + zmap(+z));
+    const fixTask = function (t) {
+      if (!t) return;
+      if (typeof t.zone === 'number') t.zone = zmap(t.zone);
+      if (typeof t.coolKey === 'string') t.coolKey = taskKey(t.coolKey);
+      (t.anchors || []).forEach(move);
+      move(t);
+      move(t.avoid);
+      move(t.spot);
+      (t.parts || []).forEach(fixTask);
+    };
+    for (const contract of p.net?.community?.services || []) {
+      if (Number.isInteger(contract.z)) contract.z = zmap(contract.z);
+    }
+    const tasks = p.tasks || {};
+    for (const list of [tasks.active, tasks.done, tasks.failed, tasks.offers, tasks.adjusted]) (list || []).forEach(fixTask);
+    if (tasks.cool) tasks.cool = Object.fromEntries(Object.entries(tasks.cool).map(([key, until]) => [shiftCool(taskKey(key)), until]));
+    const corp = p.corp;
+    if (corp) {
+      for (const t of [].concat(corp.tenders || [], corp.contracts || [], corp.closed || [])) {
+        if (!t) continue;
+        move(t.area);
+        fixTask(t);
+      }
+      if (corp.cool) corp.cool = Object.fromEntries(Object.entries(corp.cool).map(([key, until]) => [
+        key.replace(/^z:(\d+)$/, (_, z) => 'z:' + zmap(+z)), until,
+      ]));
+    }
+    for (const reader of Object.values(p.voices?.follow || {})) for (const post of reader?.posts || []) {
+      if (Number.isInteger(post?.at?.zone)) post.at.zone = zmap(post.at.zone);
+    }
+    const people = p.folks?.list;
+    for (const person of Array.isArray(people) ? people : []) {
+      if (!person) continue;
+      for (const place of [person.home, person.dest, person.kid?.school]) {
+        if (!place) continue;
+        move(place);
+        if (Number.isInteger(place.z)) place.z = zmap(place.z);
+      }
+    }
+  }
+
+  function zoneMigration(m, specs) {
+    return function (p, from) {
+      const spec = specs.find(entry => entry.from === from);
+      if (!spec) throw new Error('不支持从第 ' + from + ' 版迁移');
+      const { W, H, ZONE } = m.cfg, oldZone = spec.oldZone, oldWidth = W / oldZone;
+      const oldCount = oldWidth * (H / oldZone), width = W / ZONE;
+      const zmap = function (z) {
+        if (!Number.isInteger(z) || z < 0 || z >= oldCount) return z;
+        const x = (z % oldWidth + 0.5) * oldZone, y = (Math.floor(z / oldWidth) + 0.5) * oldZone;
+        return Math.floor(y / ZONE) * width + Math.floor(x / ZONE);
+      };
+      migrateZoneRefs(p, zmap);
+      delete p.congRef;
+      p.mapUpgrade = { from, to: m.mapVersion, at: [p.clock.y, p.clock.m, p.clock.d], note: spec.note, zoneOnly: true };
+      return p;
+    };
+  }
+
   // 声明了范围扩展（extent）的地图：旧版本存档按扩展规格迁移
   for (const id in MAPS) if (MAPS[id].extent && !MAPS[id].migrate) MAPS[id].migrate = CM.extentMigration(MAPS[id].extent);
+  for (const m of Object.values(MAPS)) if (m.zoneChange && !m.migrate) m.migrate = zoneMigration(m, m.zoneChange);
   // 杭州、武汉：第 2→3 版只调整了展示（格网、区域编号与玩家线网不变），第 2 版存档按第 3 版继续迁移；
   // v2.2 起第 3→4 版向外扩大（萧山机场、天河机场，见各自的 extent）
   for (const id of ['hz','wh']) {
     const mp=MAPS[id],steps=mp.migrate;
     mp.migrate=function(payload,from){
-      if(from!==1&&from!==2&&from!==3)throw new Error('不支持的地图数据版本');
+      if(from<1||from>=mp.mapVersion)throw new Error('不支持的地图数据版本');
       return steps(payload,from===2?3:from);
     };
   }
@@ -205,8 +323,8 @@
     let n = 0;
     const poly = function* (rows, col) {
       c.fillStyle = col; c.beginPath();
-      for (const row of rows) { for (let k = 1; k < row.length; k++) { if (typeof row[k] !== 'string') continue; const p = dec(row[k], 1); c.moveTo(p[0], p[1]); for (let q = 2; q < p.length; q += 2) c.lineTo(p[q], p[q + 1]); } if (++n % 150 === 0) { sync(); yield; } }
-      c.fill('evenodd');
+      for (const row of rows) { for (let k = 1; k < row.length; k++) { if (typeof row[k] !== 'string') continue; const p = CM.Geo.orient(dec(row[k], 1), row[k][0] === 'o'); c.moveTo(p[0], p[1]); for (let q = 2; q < p.length; q += 2) c.lineTo(p[q], p[q + 1]); } if (++n % 150 === 0) { sync(); yield; } }
+      c.fill('nonzero');   // 环方向已统一（geo.js orient），重叠的水面、林地叠加而不抵消
     };
     const line = function (p) { c.beginPath(); c.moveTo(p[0], p[1]); for (let q = 2; q < p.length; q += 2) c.lineTo(p[q], p[q + 1]); c.stroke(); };
     yield* poly(G.woods || [], dark ? '#22362f' : '#dbe9dc');
@@ -279,6 +397,7 @@
     return img;
   };
   // 主菜单空闲时依次预生成全部地图的缩略图
+  for (const id of ['wlmq','gz2','sh2']) if (MAPS[id]) { MAPS[id].data.traits ||= [{use:'finance',flavor:'cn'}]; CM.Traits?.build?.(MAPS[id]); }
   CM.prewarmThumbs = function (theme) {
     const ids = CM.MAP_ORDER.slice(); let i = 0;
     const next = function () { if (i < ids.length) CM.mapThumbAsync(ids[i++], theme).then(next); };

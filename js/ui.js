@@ -6,6 +6,25 @@
   const h = U.h, I = CM.ICON, ic = CM.icon;
   const snd = function (name) { if (CM.Sound) CM.Sound.play(name); };
 
+  // 滑块的已选部分着色（v2.7 界面打磨）：浏览器的滑块没有「已填充轨道」，用 CSS 变量 --p 画出来。
+  // 拖动时由 input 事件更新；代码改值（el.value = …）时由下面替换的 value 写入器更新；新加入页面的滑块由观察器补上
+  const fillRange = function (el) {
+    const min = el.min === '' ? 0 : +el.min, max = el.max === '' ? 100 : +el.max, v = +el.value;
+    el.style.setProperty('--p', (max > min ? U.clamp((v - min) / (max - min), 0, 1) * 100 : 0).toFixed(2) + '%');
+  };
+  (function () {
+    const P = HTMLInputElement.prototype, d = Object.getOwnPropertyDescriptor(P, 'value');
+    if (d && d.set && !P.__rangeFill) {
+      Object.defineProperty(P, 'value', { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { d.set.call(this, v); if (this.type === 'range') fillRange(this); } });
+      P.__rangeFill = true;
+    }
+    document.addEventListener('input', function (e) { if (e.target && e.target.type === 'range') fillRange(e.target); }, true);
+    const scan = function (n) { if (n.nodeType !== 1) return; if (n.tagName === 'INPUT' && n.type === 'range') fillRange(n); else if (n.querySelectorAll) n.querySelectorAll('input[type=range]').forEach(fillRange); };
+    const start = function () { new MutationObserver(function (list) { for (const m of list) m.addedNodes.forEach(scan); }).observe(document.body, { childList: true, subtree: true }); scan(document.body); };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  })();
+  CM.fillRange = fillRange;   // 只改了 min / max 时手动刷新
+
   // 分析图层（v1.9 起分为三组）：城市（人口、职住、设施出行需求、发展）· 交通（拥堵、出行方向、通勤时间、乘地铁比例）· 地铁（覆盖、车站客流、服务缺口、商业开发）
   const LAYER_GROUPS = [['city', '城市'], ['traffic', '交通'], ['metro', '地铁']];
   const LAYERS = [
@@ -18,6 +37,7 @@
     { id: 'mshare', group: 'traffic', name: '乘地铁比例', icon: 'metro', color: '#0f7fb0', desc: '各片区居民的出行有多少乘地铁' },
     { id: 'cover', group: 'metro', name: '地铁覆盖', icon: 'lyCover', color: '#14a252', desc: '步行可达车站的范围与阻隔', metric: true },
     { id: 'station', group: 'metro', name: '车站客流', icon: 'lyStation', color: '#109e90', desc: '客流与运力负荷' },
+    { id: 'interchange', group: 'metro', name: '站台与换乘', icon: 'layers', color: '#4877a5', desc: '站台楼层、同台与上下换乘关系' },
     { id: 'gap', group: 'metro', name: '地铁服务缺口', icon: 'lyGap', color: '#b91c1c', desc: '出行需求大但地铁服务不足的地方' },
     { id: 'tod', group: 'metro', name: '商业开发', icon: 'bag', color: '#a8780c', desc: '已开发的车站、每月净收益与值得开发的车站' },
   ];
@@ -123,6 +143,8 @@
     this.layerPanel = h('div', { id: 'layerPanel', class: 'glass hidden', role: 'dialog', 'aria-label': '图层', inert: true });
     window.addEventListener('pointerdown', function (e) { if (!self.layerPanel.classList.contains('hidden') && !self.layerPanel.contains(e.target) && !self.layerBtn.contains(e.target)) self.toggleLayerPanel(false); }, true);
     this.legendCard = h('aside', { id: 'legendCard', class: 'hud glass hidden' });
+    // 地图比例尺（v2.6.1 玩家反馈）：按画面中心的地面距离换算，随缩放变化；显示网格时同时标出一格的大小
+    this.scaleBar = h('div', { id: 'scaleBar', class: 'hud hidden', 'aria-hidden': 'true' }, h('span', { class: 'sb-t' }), h('i', { class: 'sb-b' }), h('small', { class: 'sb-g' }));
     const R = this.R;
     this.zoomCtl = h('div', { id: 'zoomCtl' },
       h('button', { 'data-tip': '放大', 'data-act': 'cam.zoomIn', 'data-side': 'right', onclick: function () { R.zoomAt(R.w / 2, R.h / 2, 1.5); } }, ic('plus')),
@@ -222,7 +244,7 @@
       bs[e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowUp' ? -1 : 1) + bs.length) % bs.length].focus();
     }, true);
     this.brDock = h('div', { class: 'br-dock' }, this.opsDock, this.satDock);
-    app.append(this.top, this.dock, this.layerPanel, this.legendCard, this.right, this.toolbar, this.bstack, this.feed, this.newsHost, this.brDock, this.tip, this.uitip, this.fxLayer, this.statsEl, this.screen);
+    app.append(this.top, this.dock, this.scaleBar, this.layerPanel, this.legendCard, this.right, this.toolbar, this.bstack, this.feed, this.newsHost, this.brDock, this.tip, this.uitip, this.fxLayer, this.statsEl, this.screen);
     this.initTips();
     this.initPress();
     this.renderDock();
@@ -239,7 +261,7 @@
     // 只观察外框尺寸，不在每帧或每次文字更新时重新布局。
     if (window.ResizeObserver) {
       this.layoutObserver = new ResizeObserver(function () { self.queueLayout(); });
-      for (const el of [this.top, this.toolbar, this.bstack, this.right, this.legendCard]) this.layoutObserver.observe(el);
+      for (const el of [this.top, this.toolbar, this.brDock, this.scaleBar, this.bstack, this.right, this.legendCard]) this.layoutObserver.observe(el);
     }
     CM.Settings.on(function (k) {
       if (k === 'immersive') self.applyImmersive();
@@ -256,7 +278,7 @@
     const f = this.feed; if (!f) return;
     if (this.compact()) { f.style.left = ''; f.style.maxWidth = ''; }
     else {
-      const z = CM.Settings.get('uiScale') || 1;
+      const z = CM.Settings.scale();
       const rw = Math.max(368 * z, this.right ? this.right.getBoundingClientRect().width : 0) + 24 * z;
       // 左侧与右侧对称（居中于窗口）；教程时让开左上的引导卡片
       const dock = document.body.classList.contains('has-coach') ? 460 * z : rw, avail = window.innerWidth - rw - dock;
@@ -265,7 +287,7 @@
     }
     // 剪报：贴在地图右下角，右侧面板打开时让开面板（短时出现的卡片，不盖住面板内容）；
     // 满意度入口在面板下沿之下（面板最低到窗口底部 100px 处），位置固定不动
-    if (this.newsHost) { const zz = CM.Settings.get('uiScale') || 1, op = this.right && !this.right.classList.contains('closed') && !this.right.classList.contains('hidden'), rx = ((op && window.innerWidth > 760 ? this.right.getBoundingClientRect().width + 24 : 14) / zz) + 'px'; this.newsHost.style.right = rx; }
+    if (this.newsHost) { const zz = CM.Settings.scale(), op = this.right && !this.right.classList.contains('closed') && !this.right.classList.contains('hidden'), rx = ((op && window.innerWidth > 760 ? this.right.getBoundingClientRect().width + 24 : 14) / zz) + 'px'; this.newsHost.style.right = rx; }
     // 空间不足时收起重复的暂停提示；顶栏暂停/继续按钮仍保留，图层标题和选项不被覆盖。
     const chip = this.pauseChip, card = this.legendCard;
     if (chip) {
@@ -305,25 +327,54 @@
     const hud = this.top.getBoundingClientRect(), toolbar = this.toolbar.getBoundingClientRect();
     const visible = function (el) { return el && !el.classList.contains('hidden') && !el.classList.contains('closed') && el.getClientRects().length; };
     px('--mobile-hud-bottom', hud.bottom + 6);
+    // 两组底栏放得下时并排；窄屏或界面放大时将 App 入口放到建设工具上方。
+    // 全部使用实际像素测量，再由 CSS 抵消 zoom，避免固定偏移随语言和缩放失效。
+    if (this.compact()) {
+      const apps = this.brDock.getBoundingClientRect();
+      const inline = toolbar.left - (v.left + 8 + apps.width) >= 8;
+      px('--mobile-app-bottom', inline ? innerHeight - v.bottom + 10 : innerHeight - toolbar.top + 8);
+      const footerTop = Math.min(toolbar.top, visible(this.brDock) && apps.height ? this.brDock.getBoundingClientRect().top : toolbar.top);
+      px('--mobile-build-bottom', innerHeight - footerTop + 8);
+    }
     let controlsTop = toolbar.top;
     const follow = document.getElementById('followCard');
     if (document.body.classList.contains('following') && follow) controlsTop = Math.min(controlsTop, follow.getBoundingClientRect().top);
     if (!document.body.classList.contains('following') && visible(this.bstack) && (visible(this.draftbar) || visible(this.toolopts))) controlsTop = Math.min(controlsTop, this.bstack.getBoundingClientRect().top);
+    if (visible(this.brDock) && this.brDock.getBoundingClientRect().height) controlsTop = Math.min(controlsTop, this.brDock.getBoundingClientRect().top);
     px('--mobile-controls-top', controlsTop);
     px('--mobile-panel-bottom', Math.max(0, innerHeight - controlsTop + 8));
     // 底部抽屉出现后，图层图例与教程只使用上方剩余空间。
     // 使用布局位置，避免抽屉入场动画的临时位移让地图控件占用抽屉空间。
-    const panelTop = this.compact() && innerHeight >= innerWidth && visible(this.right) ? this.right.offsetTop * (CM.Settings.get('uiScale') || 1) : controlsTop;
-    px('--mobile-side-bottom', panelTop);
+    const panelTop = this.compact() && innerHeight >= innerWidth && visible(this.right) ? this.right.offsetTop * (CM.Settings.scale()) : controlsTop;
     const sidePanel = this.compact() && innerWidth > innerHeight && visible(this.right) ? this.right.getBoundingClientRect() : null;
-    px('--mobile-left-width', sidePanel ? Math.max(0, sidePanel.left - v.left - 68 * (CM.Settings.get('uiScale') || 1)) : v.right - v.left);
+    let sideBottom = panelTop;
+    const z = CM.Settings.scale(), scaleEdge = Math.min(controlsTop, panelTop);
+    const scaleWidth = Math.max(0, (sidePanel ? sidePanel.left : v.right) - v.left - 68 * z);
+    const scaleTight = this.compact() && (scaleEdge - hud.bottom < 72 || scaleWidth < 80 || (document.getElementById('coach') && scaleEdge - hud.bottom < 220));
+    root.classList.toggle('mobile-scale-tight', scaleTight);
+    if (this.compact()) {
+      px('--mobile-scale-bottom', innerHeight - scaleEdge + 8);
+      px('--mobile-scale-right', sidePanel ? innerWidth - sidePanel.left + 8 : innerWidth - v.right + 8);
+      px('--mobile-scale-width', scaleWidth);
+      this._scaleMaxPx = scaleWidth;
+      if (!scaleTight && CM.Settings.get('scaleBar') !== false && visible(this.scaleBar)) sideBottom = Math.min(sideBottom, this.scaleBar.getBoundingClientRect().top - 8);
+    } else this._scaleMaxPx = null;
+    px('--mobile-side-bottom', sideBottom);
+    px('--mobile-left-width', sidePanel ? Math.max(0, sidePanel.left - v.left - 68 * (CM.Settings.scale())) : v.right - v.left);
     px('--mobile-feed-right', sidePanel ? innerWidth - sidePanel.left + 8 : innerWidth - v.right + 8);
     const coach = document.getElementById('coach');
     px('--mobile-legend-top', visible(coach) ? coach.getBoundingClientRect().bottom + 8 : hud.bottom + 6);
     let feedTop = hud.bottom + 6;
     for (const el of [document.getElementById('coach'), this.legendCard]) if (visible(el)) feedTop = Math.max(feedTop, el.getBoundingClientRect().bottom + 8);
     px('--mobile-feed-top', feedTop);
-    px('--mobile-feed-height', Math.max(0, Math.min(v.h * .35, panelTop - feedTop - 8)));
+    px('--mobile-feed-height', Math.max(0, Math.min(v.h * .35, sideBottom - feedTop - 8)));
+    const noticeLeft = v.left + 60 * (CM.Settings.scale()), noticeBottom = Math.min(controlsTop, sideBottom);
+    px('--mobile-notice-left', noticeLeft);
+    px('--mobile-notice-width', Math.max(0, (sidePanel ? sidePanel.left : v.right) - noticeLeft - 8));
+    px('--mobile-notice-bottom', innerHeight - noticeBottom + 8);
+    const noticeHeight = Math.max(0, noticeBottom - hud.bottom - 16);
+    px('--mobile-notice-height', noticeHeight);
+    root.classList.toggle('mobile-notice-tight', this.compact() && noticeHeight < 96);
     if (this.dropdown && this.dropdown._place) this.dropdown._place();
     if (this.searchEl && this.searchEl._place) this.searchEl._place();
     if (this.linePicker && this.linePicker.el._place) this.linePicker.el._place();
@@ -332,18 +383,13 @@
   UI.prototype.layoutHud = function () {
     this.closeTimeOptions(); this.unfoldMetrics();
     this.placeFeed();
-    const w = window.innerWidth / (CM.Settings.get('uiScale') || 1);
+    const w = window.innerWidth / (CM.Settings.scale());
     for (const b of [1540, 1400, 1260, 1080, 960, 820, 400, 360, 300]) this.top.classList.toggle('lt' + b, w < b);
     for (const k in this.pills) this.pills[k].el.classList.remove('squeezed');
     this.queueLayout();
   };
   // 指标栏放不下时，按优先级从低到高收起（经济 → 满意度 → 分担率 → 人口 → 拥堵）
   const METRIC_ORDER = ['money', 'econ', 'pop', 'share', 'cong'];
-  UI.prototype.metricEl = function (key) {
-    const p = this.pills[key]; if (!p) return null;
-    if (p.el.dataset.fold && this.mMore.classList.contains('off')) return this.mFold;
-    return p.el;
-  };
   UI.prototype.fitHud = function () {
     const m = this.top.querySelector('.cluster.metrics'); if (!m || !m.clientWidth) return;
     const over = function () { return m.scrollWidth > m.clientWidth + 1; };
@@ -371,7 +417,7 @@
     return p.el;
   };
   UI.prototype.showHUD = function (on) {
-    for (const el of [this.top, this.dock, this.right, this.toolbar, this.zoomCtl, this.feed, this.bstack, this.newsHost, this.satDock, this.opsDock]) {
+    for (const el of [this.top, this.dock, this.scaleBar, this.right, this.toolbar, this.zoomCtl, this.feed, this.bstack, this.newsHost, this.satDock, this.opsDock]) {
       const inactive = !on || (el === this.right && el.classList.contains('closed'));
       if (inactive && el.contains(document.activeElement)) document.activeElement.blur();
       el.classList.toggle('hidden', !on);
@@ -503,7 +549,7 @@
   // App 是模态窗口；Tab 不进入背景 HUD，内层对话框先处理键盘。
   UI.prototype.appKey = function (e, app, close) {
     if (e.key !== 'Tab' && e.key !== 'Escape') return;
-    if (!this.screen.classList.contains('hidden') || Array.from(document.querySelectorAll('.qpop,.dropdown')).some(function (p) { return !app.contains(p) && p.getClientRects().length; })) return;
+    if (!this.screen.classList.contains('hidden') || Array.from(document.querySelectorAll('.qpop,.dropdown,.dd-pop')).some(function (p) { return !app.contains(p) && p.getClientRects().length; })) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     const items = Array.from(app.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]')).filter(function (el) { return el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert]'); });
     const active = document.activeElement, first = items[0], last = items[items.length - 1];
@@ -529,12 +575,13 @@
     g.on('toast', function (t) {
       const go = function (tab) { return function () { self.taskTab = tab; self.openPage('tasks', tab, { root: true }); }; };
       if (t.ppp && t.kind === 'good') snd('contract');
-      self.toast(t.text, t.kind, t.offer ? { label: '查看挑战', fn: go('active') } : (t.ppp ? { label: '查看合同', fn: go('ppp') } : (t.fleet ? { label: '列车运营', fn: function () { self.openObj('line', t.fleet, 'ops'); } } : (t.models ? { label: '查看车型', fn: function () { self.openPage('fleet', null, { root: true }); } } : undefined))));
+      self.toast(t.text, t.kind, t.offer ? { label: '查看挑战', fn: go('active') } : (t.ppp ? { label: '查看合同', fn: go('ppp') } : (t.fleet ? { label: '列车运营', fn: function () { self.openObj('line', t.fleet, 'ops'); } } : (t.models ? { label: '查看车型', fn: function () { self.openPage('fleet', null, { root: true }); } } : (t.fare ? { label: '调整票价', fn: function () { self.openOpsApp('fare'); } } : undefined)))));
     });
     // 车队变化（v2.5）：正在看的线路页与车队页随之刷新
     g.on('fleet', function () { const top = self.stack[self.stack.length - 1]; if (top && (top.kind === 'line' || top.kind === 'fleet')) self.rerenderPage(); else if (self.opsApp) self.opsApp.refresh(); });
     g.on('draft', function () { self.lastDraftChange = performance.now(); self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage(); if (self.opsApp) self.opsApp.refresh(); });
     g.on('draftLive', function () { self.lastDraftChange = performance.now(); });
+    g.on('draftDiscarded',function(){self.tools.resetDraftState();self.hoverConflict=null;self.selection=null;self.multi=null;self.closeLinePicker();self._imp=self._impMany=null;self.R._dmb=null;});
     g.on('prediction', function () { self.refreshPrediction(); self.renderDraftbar(); });
     g.on('network', function () { self.markUnsaved(); self.rerenderPage(); });
     g.on('tasksUpdated', function () { self.markUnsaved(); if (self.stack.length) self.rerenderPage(); });
@@ -547,6 +594,8 @@
     g.on('failed', function (f) { snd('fail'); if (!g.jumping) self.showFailure(f); });
     g.on('jump', function () { snd('whoosh'); self.showJump(); });
     g.on('jumpProgress', function (p) { self.updateJump(p); });
+    g.on('settlementError', function () { self.showSettlementError(); });
+    g.on('settlementRollback', function () { self.R.setGame(g); CM.agents.reset(); });
     g.on('jumpDone', function (r) { snd('chime'); self.rerenderPage(); self.showJumpResult(r); self.scheduleAutosave(); if (r.failed) self.showFailure(r.failed); });
     g.on('speed', function () { self.renderToolbar(); });
     // 里程碑：消息提示；重大节点弹出庆祝横幅（跳月 / 跳年期间只记录）
@@ -615,7 +664,25 @@
       if (ev && ev.changed) g.requestPrediction();
     }
   };
-  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); };
+  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); };
+  // 比例尺：画面中心横向 100 px 对应的地面距离，长度取 1-2-5 序列里不超过约 120 px 的最大值；只在内容变化时写入
+  const SCALE_M = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+  UI.prototype.updateScale = function (R) {
+    const el = this.scaleBar; if (!el) return;
+    const on = CM.Settings.get('scaleBar') !== false;
+    if (on !== this._sbOn) { this._sbOn = on; el.style.display = on ? '' : 'none'; }
+    if (!on) return;
+    const cx = R.w / 2, cy = R.h / 2, a = R.unproject(cx - 50, cy, 0), b = R.unproject(cx + 50, cy, 0), zm = CM.Settings.scale();
+    const mpp = U.dist(a.x, a.y, b.x, b.y) * CFG.CELL_M / 100 * zm;
+    if (!(mpp > 0) || !isFinite(mpp)) return;
+    const maxWidth = this._scaleMaxPx == null ? 120 : Math.min(120, this._scaleMaxPx / zm);
+    let L = SCALE_M[0]; for (const s of SCALE_M) { if (s / mpp <= maxWidth) L = s; else break; }
+    const w = Math.round(L / mpp), txt = L < 1000 ? L + ' m' : (L / 1000) + ' km', grid = CM.Grid && CM.Grid.on() ? '网格一格 ' + CM.Grid.stepText(R) : '';
+    if (w !== this._sbW) { this._sbW = w; el.children[1].style.width = w + 'px'; }
+    if (txt !== this._sbT) { this._sbT = txt; el.children[0].textContent = txt; }
+    if (grid !== this._sbG) { this._sbG = grid; el.children[2].textContent = grid; el.children[2].hidden = !grid; if (CM.I18n) CM.I18n.localize(el.children[2]); }
+  };
+
 
   // 只在内容变化时写入（v2.3）：每帧重写会替换指针下的子节点，悬停提示与样式随之闪烁
   const setH = function (el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } };
@@ -690,9 +757,9 @@
       if (on && kind === 'finance') on = (top.id === 'econ') === (k === 'econ');
       c[k].el.classList.toggle('on', on);
     }
+    this.mFold.classList.toggle('has-on', !!this.mMore.querySelector('.pill.on'));
     this.hbtns.tasks.classList.toggle('on', !!top && top.kind === 'tasks');
   };
-  function fmtHM(t) { if (!t) return ''; const d = new Date(t); return U.pad2(d.getHours()) + ':' + U.pad2(d.getMinutes()); }
   // 存档状态：注明已保存的是哪个游戏时刻，避免把旧快照当作当前进度
   UI.prototype.saveStatusText = function () {
     const s = this.save;
@@ -953,7 +1020,7 @@
   // ======================== 工具坞与视图 ========================
   UI.prototype.renderToolbar = function () {
     const g = this.g(), t = this.tools ? this.tools.tool : 'select';
-    for (const k of ['select', 'station', 'line', 'edit', 'demolish']) this.tbtns[k].classList.toggle('on', t === k);
+    for (const k of ['select', 'station', 'line', 'edit', 'demolish']) if(this.tbtns[k])this.tbtns[k].classList.toggle('on', t === k);
     // 当前工具的滑动高亮
     const ab = this.tbtns[t];
     if (ab && ab.offsetWidth) {
@@ -995,6 +1062,7 @@
     this.closeTimeOptions();
     const g = this.g(); if (!g || g.jumping) return;
     s = U.clamp(s, 0, CFG.time.speeds.length);
+    if (g.settlementError && s > 0) { this.showSettlementError(); return; }
     if (g.econ.failed && s > 0) { this.toast('经营挑战已失败，请选择后续操作', 'bad'); this.showFailure(g.econ.failed); return; }
     if (s > 0) this.prevSpeed = s;
     if (s !== g.speed) snd(s === 0 ? 'pause' : 'play');
@@ -1014,7 +1082,7 @@
   UI.prototype.resetView = function () { this.R.fitAllSmooth(); snd('swoosh'); };
   UI.prototype.toggleView = function () { this.setView(this.R.cam.view !== 1); };
   UI.prototype.toggleUnder = function () { snd('swoosh'); this.R.setUnder(this.R.cam.tu !== 1); this.renderToolbar(); };
-  // 经纬网格（视图工具）：开关保存在本机；吸附只在网格显示时生效，默认 G 显示、Shift+G 吸附。
+  // 网格（视图工具）：开关保存在本机；吸附只在网格显示时生效，默认 G 显示、Shift+G 吸附。
   UI.prototype.toggleGrid = function () { if (!CM.Grid) return; CM.Grid.toggle(); snd('toggle'); };
   UI.prototype.toggleGridSnap = function () {
     if (!CM.Grid) return;
@@ -1082,11 +1150,14 @@
       this._toKey = null; return;
     }
     const net = g.draft ? g.draft.net : g.net;
+    // 未建成的当前站台可直接在建设工具条调整；已建车站仍走详情中的改建草案。
+    const platformId = T.tool === 'line' ? T.chain : T.tool === 'station' && this.selection && this.selection.kind === 'station' ? this.selection.id : null;
+    const platformStation = platformId && net.stations[platformId] && !g.net.stations[platformId] ? net.stations[platformId] : null;
     const gridOn = !!(CM.Grid && CM.Grid.on()), snapOn = !!(CM.Grid && CM.Grid.snapOn());
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.newLineSpeed, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length].join('|');
+    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.platformCars, platformStation && platformId, platformStation && M.platformCars(platformStation), T.curveMode, T.newLineSpeed, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length].join('|');
     if (key === this._toKey && !el.classList.contains('hidden')) return;
     this._toKey = key;
     const self = this, mc = CFG.metro, y = g.clock.y;
@@ -1106,7 +1177,19 @@
       return [h('span', { class: 'to-sep' }), h('div', { class: 'seg-ctl sm' }, b)];
     };
     const typeCtl = grp('方式', segc(T.buildType, [['underground', '地下', '造价最高；越江为隧道，可穿越山体与保护建筑'], ['surface', '地面', '造价最低；越江为桥梁，两条地面线不能平交'], ['elevated', '高架', '造价居中；越江为桥梁']], function (v) { T.buildType = v; }));
-    const sizeCtl = function (label) { return grp(label, segc(T.stationSize, ['S', 'M', 'L'].map(function (sz) { return [sz, mc.sizeName[sz].replace('型', ''), mc.sizeName[sz] + '车站：' + U.fmtInt(mc.stationCap[sz]) + ' 人次/时 · 编组上限 ' + mc.carsBySize[sz] + ' 节 · 约 ' + U.fmtMoney(M.stationCost(T.buildType, sz, y))]; }), function (v) { T.stationSize = v; })); };
+    const sizeCtl = function (label) { return grp(label, segc(T.stationSize, ['S', 'M', 'L', 'XL', 'XXL'].map(function (sz) { return [sz, mc.sizeName[sz].replace('型', ''), mc.sizeName[sz] + '站厅：' + U.fmtInt(mc.stationCap[sz]) + ' 人次/时 · 约 ' + U.fmtMoney(M.stationCost(T.buildType, sz, y))]; }), function (v) { T.stationSize = v; })); };
+    const platformCtl = function () {
+      const ctl = segc(platformStation ? M.platformCars(platformStation) : T.platformCars || 6, [4,6,8].map(function(n){return[n,n+' 节'];}),function(v){
+        if (platformStation) {
+          const r = g.edit(function(n){ if (n.stations[platformId]) n.stations[platformId].platformCars = +v; });
+          if (r.error) { self.toast(r.error, 'bad'); return; }
+          self.markUnsaved();
+        }
+        T.platformCars = +v;
+      });
+      ctl.setAttribute('role', 'group'); ctl.setAttribute('aria-label', '建设工具栏站台长度');
+      return grp(platformStation ? '当前站台' : '新站站台', ctl);
+    };
     this._replacingToolOpts = true;
     try { el.innerHTML = ''; } finally { this._replacingToolOpts = false; }
     if (T.tool === 'line') {
@@ -1131,16 +1214,16 @@
       colorGroup.classList.add('to-color');
       colorGroup.setAttribute('data-tip', (colorLine ? '修改当前线路整条线的颜色，立即生效且不产生费用' : '为即将新建的线路选色，预览与建成后的线路使用同一颜色') + (AX.enabled() ? '；色盲辅助已开启，地图使用辅助配色，所选原色会保留' : ''));
       // 线形（v2.1）：平滑曲线把 Shift+点击的转弯点当作控制柄；穿点为原画法，曲线逐点穿过转弯点
-      const curveCtl = grp('线形', segc(T.curveMode, [['smooth', '平滑', '平滑曲线：Shift+点击放置控制柄'], ['pass', '穿点', '穿过转弯点：线路逐点经过，适合贴着道路走线']], function (v) { T.curveMode = v; CM.Settings.set('curveMode', v); }));
+      const curveCtl = grp('线形', segc(T.curveMode, [['smooth', '平滑', '平滑曲线：直线加圆弧，半径自动取最大。Shift+点击放置转弯点，线路切过转弯点；画好后可拖动调弯'], ['pass', '穿点', '穿过转弯点：线路逐点经过，适合贴着道路走线']], function (v) { T.curveMode = v; CM.Settings.set('curveMode', v); }));
       // 运行速度（v2.5）：新线路在这里选；延长既有线路时沿用该线的速度（在线路详情「列车运营」中调整）
       const speedCtl = grp('速度', colorLine
         ? h('span', { class: 'tag', 'data-tip': '本线最小转弯半径 ' + M.minRadius(colorLine) + ' m；可在线路详情「列车运营」中调整' }, M.lineKmh(colorLine) + ' km/h')
         : segc(T.newLineSpeed || 80, mc.speedGrades.filter(function (x) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, x.kmh).ok; }).map(function (x) { return [x.kmh, String(x.kmh), x.kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)]; }), function (v) { T.newLineSpeed = v; }));
-      el.append(colorGroup, h('span', { class: 'to-sep' }), typeCtl, sizeCtl('新站'), curveCtl, speedCtl);
+      el.append(colorGroup, h('span', { class: 'to-sep' }), typeCtl, sizeCtl('站厅'), platformCtl(), curveCtl, speedCtl);
       el.append.apply(el, snapCtl());
       if (T.chain) el.appendChild(h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成'));
     } else if (T.tool === 'station') {
-      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), h('span', { class: 'to-sep' }), typeCtl, sizeCtl('规模'));
+      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), h('span', { class: 'to-sep' }), typeCtl, sizeCtl('站厅'), platformCtl());
       el.append.apply(el, snapCtl());
     } else if (T.tool === 'edit') {
       el.appendChild(hint('pencil', '拖动车站或圆点调整线形 · 拖动菱形增加转弯点 · 双击删除转弯点 · 选中车站后拖动旋转手柄调整站台方向 · Ctrl+点击多选'));
@@ -1191,7 +1274,7 @@
     };
     document.body.appendChild(box);
     box._place = function () {
-      const v = self.viewport(), z = CM.Settings.get('uiScale') || 1, q = self.R.P(s.x, s.y, 0);
+      const v = self.viewport(), z = CM.Settings.scale(), q = self.R.P(s.x, s.y, 0);
       const top = self.compact() ? self.top.getBoundingClientRect().bottom + 6 : v.top + 8;
       const bottom = self.compact() ? Math.min(v.bottom, self.toolbar.getBoundingClientRect().top - 8) : v.bottom;
       box.style.maxWidth = Math.max(0, v.right - v.left - 16) / z + 'px';
@@ -1230,7 +1313,9 @@
     const g = this.g(); const bar = this.draftbar;
     if (!g || !g.draft) { bar.classList.add('hidden'); this._dbKey = null; return; }
     const ev = g.draftEval(), can = g.canConfirm();
-    const key = g.draft.ver + '|' + can.ok + '|' + Math.round(g.econ.funds) + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
+    const funding=CM.Community?.financeActive(g)?CM.Community.quoteBudget(g):null;
+    const capitalInfo=CM.Community?.budgetInfo(g);
+    const key = g.draft.ver + '|' + can.ok + '|' + Math.round(g.econ.funds) + '|' + Math.round(g.econ.capex) + '|' + funding?.amount + '|' + capitalInfo?.key + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
     if (key === this._dbKey) return;
     this._dbKey = key;
     bar.classList.remove('hidden');
@@ -1245,8 +1330,10 @@
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
       h('button', { class: 'btn sm ghost danger', 'data-tip': '放弃全部修改（不产生费用）', onclick: function () { self.discardDraft(); } }, '放弃'),
+      funding?h('button',{class:'btn sm',disabled:!funding.ok,'data-tip':funding.error||'立即申请建设专项，仍须确认建设',onclick:function(){self.requestCommunityBudget();}},ic('bank'),funding.ok?'申请专项 '+U.fmtMoney(funding.amount):'申请专项'):null,
       h('button', { class: 'btn sm primary', 'data-tip': can.ok ? '确认后立即建成并投入运营' : can.reason, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), '确认建设')
     ].filter(Boolean));
+    if(capitalInfo)bar.append(h('div',{class:'db-funding'},ic('bank',14),h('span',null,capitalInfo.message+(capitalInfo.message.includes(capitalInfo.next)?'':' · 下期 '+capitalInfo.next)),h('button',{class:'linkbtn',onclick:function(){self.openPage('finance','ov',{root:true});}},'专项说明')));
   };
   // 撤销 / 重做：按钮与快捷键共用；之后结束当前绘线，下一次点击重新选择起点
   UI.prototype.undo = function () {
@@ -1285,7 +1372,7 @@
     const ev = g.draftEval();
     this.open['dr-conflicts'] = true;
     this.openPage('build', null, { replaceTop: true });
-    if (ev.conflicts.length) { const c = ev.conflicts[0]; this.hoverConflict = c.n; this.flyTo(c.x, c.y, Math.max(this.R.cam.zoom, 20)); }
+    const c=ev.conflicts.find(c=>c.spatial!==false&&Number.isFinite(c.x)&&Number.isFinite(c.y));if(c){this.hoverConflict=c.n;this.flyTo(c.x,c.y,Math.max(this.R.cam.zoom,20));}
     const el = this.rBody.querySelector('.cf-list');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -1396,7 +1483,7 @@
     const r = g.edit(function (n) { return M.applyFix(n, fix); });
     if (r && r.error) { this.toast(r.error, 'bad'); return; }
     if (r && r.notes) for (const n of r.notes) this.toast(n, 'info');
-    this.toast('已在草案中应用：' + fix.label, 'good');
+    if (fix.op !== 'autoFit') this.toast('已在草案中应用：' + fix.label, 'good');
   };
 
   // ======================== 图层坞 ========================
@@ -1462,14 +1549,14 @@
       }
       rows.push(row);
     }
-    // 小工具：经纬网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
+    // 小工具：网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
     const S = CM.Settings, T = this.tools;
     const opt = function (icon, name, desc, on, act, fn) {
       return h('button', { class: 'lp-btn opt' + (on ? ' on' : ''), 'data-act': act, 'data-silent': '1', role: 'switch', 'aria-label': name, 'aria-checked': on ? 'true' : 'false', 'data-tip': name + ' · ' + desc, onclick: fn }, ic(icon));
     };
     const flip = function (key) { return function () { S.set(key, !S.get(key)); snd('toggle'); self.renderLayerPanel(); }; };
     rows.push(h('div', { class: 'lp-row', role: 'group', 'aria-label': '小工具' },
-      opt('graticule', '经纬网格', '建站与绘线时可吸附', !!CM.Grid.on(), 'view.grid', function () { self.toggleGrid(); self.renderLayerPanel(); }),
+      opt('graticule', '网格', '显示网格一格的实际距离；建站与绘线时可吸附', !!CM.Grid.on(), 'view.grid', function () { self.toggleGrid(); self.renderLayerPanel(); }),
       opt('ruler', '测距', '量距离，估算步行与乘车时间、站数和建设费', !!T && T.tool === 'measure', 'tool.measure', function () { T.setTool(T.tool === 'measure' ? 'select' : 'measure'); self.toggleLayerPanel(false); }),
       opt('lineTag', '线路标注', '在地图的线路上标出线路编号', !!S.get('lineTags'), null, flip('lineTags')),
       opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
@@ -1479,7 +1566,7 @@
   UI.prototype.placeLayerPanel = function () {
     const p = this.layerPanel;
     // 在按钮旁展开；同时检查图例、草案、工具栏、教程及手机安全视区。
-    const z = CM.Settings.get('uiScale') || 1, r = this.layerBtn.getBoundingClientRect(), v = this.viewport();
+    const z = CM.Settings.scale(), r = this.layerBtn.getBoundingClientRect(), v = this.viewport();
     const root = getComputedStyle(document.documentElement), compact = this.compact();
     const lo = compact ? parseFloat(root.getPropertyValue('--mobile-hud-bottom')) || v.top + 8 : v.top + 8;
     const hi = compact ? parseFloat(root.getPropertyValue('--mobile-side-bottom')) || v.bottom : v.bottom;
@@ -1535,6 +1622,7 @@
     const CC = AX.enabled() ? AX.statuses() : CM.Renderer.CONG_COLS;
     let note = '';
     switch (id) {
+      case 'interchange':li('#4877a5','B1–B4 地下站台');li('#b17f31','L1–L4 高架站台');note='仅在此图层显示站台楼层与同台信息；通过站内通道连接的同名站共用站名标注。点击车站查看详细设置。';break;
       case 'pop': grad(['#ffe296', '#f99e4c', '#de5434'], '0', '6 万人/km²'); note = '每个街区的常住人口密度（每月更新）。'; break;
       case 'jobs': li('#f0963c', '以住宅为主'); li('#9aa0b0', '职住混合'); li('#3468d6', '以就业岗位为主'); note = '颜色越深，人口与岗位越密集。'; break;
       case 'cong': {
@@ -1585,9 +1673,9 @@
           grad(['#e2d6fa', '#966ce2', '#5c28aa'], '吸引较弱', '枢纽与商业开发');
           if (P) {
             box.appendChild(h('div', { class: 'lg-habit', 'data-tip': '按地铁步行覆盖的人口比例：覆盖 8% 起步，45% 达到满值' }, h('span', null, '线网成熟度'), h('i', null, h('em', { style: { width: Math.round(P.M * 100) + '%', background: '#7a44c8' } })), h('b', null, U.fmtPct(P.M, 0))));
-            box.appendChild(h('div', { class: 'tiny muted', style: { margin: '6px 0 2px' } }, '新增人口与岗位里，车站带动的权重约为 ×' + U.fmtNum(P.w, 2) + '（线网成熟后为 ×1）'));
+            box.appendChild(h('div', { class: 'tiny muted', style: { margin: '6px 0 2px' } }, P.development ? '按运营班次、可连接就业与站内换乘关系评估；低客流新站也可启动开发。' : '新增人口与岗位里，车站带动的权重约为 ×' + U.fmtNum(P.w, 2) + '（线网成熟后为 ×1）'));
           } else box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '还没有运营中的车站。'));
-          note = '每座运营车站吸引周边约 1 km 的新增人口与岗位：换乘线路越多、客流越大、车站商业开发等级越高，吸引越强；车站开通后约 4 年逐步形成。线网越成熟（地铁覆盖的人口越多），城市增长越多地跟着车站走，历史阶段预设的重点片区影响越弱——先把地铁修过去、做好车站开发，人口与岗位会随之聚集。全城增长总量不变，只改变落在哪里。';
+          note = CM.Development ? '运营车站带动周边约 1.5 km 的开发，站边更强、向外逐步减弱，开通后约 4 年成熟。重点发展片区优先承接新增人口与岗位，近期开发机会逐步退场；低密度站边形成新街区，已有街区逐步加密。正式站内通道按换乘站群计算。全城增长总量仍按本城曲线，水域、保护区和未开放土地不参与开发。' : '每座运营车站吸引周边约 1 km 的新增人口与岗位：换乘线路越多、客流越大、车站商业开发等级越高，吸引越强；车站开通后约 4 年逐步形成。线网越成熟（地铁覆盖的人口越多），城市增长越多地跟着车站走，历史阶段预设的重点片区影响越弱——先把地铁修过去、做好车站开发，人口与岗位会随之聚集。全城增长总量不变，只改变落在哪里。';
           break;
         }
         opts('devB', [['era', '本阶段以来'], ['start', '本局以来']]);
@@ -1608,10 +1696,10 @@
         break;
       }
       case 'commute': {
-        const sc = (R.rateScales && R.rateScales.commute) || { lo: 15, hi: 45 };
+        const sc = (R.rateScales && R.rateScales.commute) || { lo: 10, hi: 60 };
         grad(['#40aa78', '#f5c850', '#cd3232'], sc.lo + ' 分钟以内', sc.hi + ' 分钟以上');
         const dw = self.g() && self.g().model.dailyWk;
-        note = '工作日早高峰，住在该片区的人从家到工作地点的门到门时间（含步行、候车、换乘、停车）' + (dw && dw.commute ? '。全市平均 ' + U.fmtNum(dw.commute, 1) + ' 分钟' : '') + '。';
+        note = '工作日早高峰，从该小区出发的混合交通方式平均门到门通勤（含步行、候车、换乘、停车）；固定 10–60 分钟色标' + (dw && dw.commute ? '。全市平均 ' + U.fmtNum(dw.commute, 1) + ' 分钟' : '') + '。这是当前状态；建设改善请看同一时点、同一需求的草案预测或开通效果对照。';
         break;
       }
       case 'mshare': opts('shareDt', [['wd', '工作日'], ['we', '周末']]);
@@ -1653,14 +1741,15 @@
     }
     else if (key === 'tasks') {
       if (open && top.kind === 'tasks') { this.closePanel(); return; }
-      this.taskTab = 'active';
-      this.openPage('tasks', 'active', { root: true });
+      this.taskTab = this.g().tutorial ? 'active' : 'todo';
+      this.openPage('tasks', this.taskTab, { root: true });
     }
     else if (key === 'save') this.openPage('saves', null, { toggle: true, root: true });
     else this.openPage('metric', key, { toggle: true, root: true });
   };
   UI.prototype.openPage = function (kind, id, opts) {
     opts = opts || {};
+    if (kind === 'finance' && id === 'fare') { this.openOpsApp('fare'); return; }
     // 居民满意度详情（v2.3）融入「地铁圈」App 的满意度视图，不再从右侧面板打开
     if (kind === 'metric' && id === 'sat' && this.openVoicesApp) { this.openVoicesApp('sat'); return; }
     const top = this.stack[this.stack.length - 1];
@@ -1690,10 +1779,6 @@
     this.placeFeed();
   };
   UI.prototype.rerenderPage = function () { if (this.stack.length) this.renderPage(false); if(this.opsApp)this.opsApp.refresh(); };
-  UI.prototype.refreshBuild = function () {
-    const top = this.stack[this.stack.length - 1];
-    if (top && top.kind === 'build') this.renderPage(false);
-  };
   UI.prototype.refreshPrediction = function () {
     const top = this.stack[this.stack.length - 1];
     if (!top || top.kind !== 'build' || !this.predBox) return;
@@ -1827,6 +1912,7 @@
   // ======================== 选择 ========================
   UI.prototype.select = function (sel, noPage) {
     this.selection = sel;
+    this.renderToolOpts();
     if (CM.Quick) CM.Quick.show(sel);   // 地图上的快捷操作条（选择工具下的车站、线路）
     if (!sel) { this.highlightLine = null; if (!noPage && this.stack.length && ['station', 'line', 'road', 'zone', 'facility'].indexOf(this.stack[this.stack.length - 1].kind) >= 0) this.back(); return; }
     if (noPage) return;
@@ -1926,7 +2012,7 @@
   // 车站规模卡片：容量、编组上限、建设费、日运营费。
   // opts：{ type, cur（当前选择）, base（既有车站的已建规模，新建时为空）, rebuild（建设方式已改，按改建计费）, onPick }
   UI.prototype.sizeCards = function (opts) {
-    const g = this.g(), y = g.clock.y, mc = CFG.metro, oi = g.econ.opsIndex(y), ord = ['S', 'M', 'L'];
+    const g = this.g(), y = g.clock.y, mc = CFG.metro, oi = g.econ.opsIndex(y), ord = ['S', 'M', 'L', 'XL', 'XXL'];
     const wrap = h('div');
     const cards = h('div', { class: 'size-cards' });
     const costOf = function (sz) { return M.stationCost(opts.type, sz, y); };
@@ -1941,7 +2027,7 @@
       cards.appendChild(h('button', { class: 'size-card' + (opts.cur === sz ? ' on' : ''), 'aria-pressed': opts.cur === sz ? 'true' : 'false', onclick: function () { if (opts.cur !== sz) opts.onPick(sz); } },
         h('div', { class: 'sc-h' }, h('b', null, mc.sizeName[sz]), opts.base === sz ? h('span', { class: 'sc-tag' }, '当前') : null),
         h('div', { class: 'sc-v' }, U.fmtInt(mc.stationCap[sz]), h('small', null, ' 人次/时')),
-        h('div', { class: 'sc-k' }, '编组上限 ' + mc.carsBySize[sz] + ' 节'),
+        h('div', { class: 'sc-k' }, '站台长度独立选择'),
         h('div', { class: 'sc-k' }, '运营 ' + U.fmtMoney(CFG.ops.stationDaily[sz] * oi) + '/日'),
         h('div', { class: 'sc-cost' }, line)));
     }
@@ -1952,7 +2038,7 @@
       const dOps = (CFG.ops.stationDaily[b] - CFG.ops.stationDaily[a]) * oi;
       wrap.appendChild(h('div', { class: 'size-diff ' + (up ? 'up' : 'down') },
         h('div', null, h('b', null, mc.sizeName[a] + ' → ' + mc.sizeName[b]), up ? '，本次升级费用 ' + U.fmtMoney(upCost(b)) : '，缩减不退还建设费'),
-        h('div', { class: 'tiny' }, '容量 ' + U.fmtInt(mc.stationCap[a]) + ' → ' + U.fmtInt(mc.stationCap[b]) + ' 人次/时 · 编组上限 ' + mc.carsBySize[a] + ' → ' + mc.carsBySize[b] + ' 节 · 运营费 ' + (dOps >= 0 ? '+' : '−') + U.fmtMoney(Math.abs(dOps)) + '/日')));
+        h('div', { class: 'tiny' }, '容量 ' + U.fmtInt(mc.stationCap[a]) + ' → ' + U.fmtInt(mc.stationCap[b]) + ' 人次/时 · 站台长度保持 · 运营费 ' + (dOps >= 0 ? '+' : '−') + U.fmtMoney(Math.abs(dOps)) + '/日')));
     }
     return wrap;
   };
@@ -1960,20 +2046,21 @@
   UI.prototype.conflictBlock = function (ev) {
     const self = this;
     const wrap = h('div');
-    wrap.appendChild(this.callout('bad', 'error', h('span', null, h('b', null, '有 ' + ev.conflicts.length + ' 处冲突，需解决后才能确认建设。'), h('br'), '地图上的红色编号图钉标出了每处冲突的位置，相关轨道或车站以红色高亮。')));
+    wrap.appendChild(this.callout('bad', 'error', h('span', null, h('b', null, '有 ' + ev.conflicts.length + ' 处冲突，需解决后才能确认建设。'), h('br'), '冲突按实际位置标记，可点击条目定位并调整线路或站台。')));
     const list = h('div', { class: 'cf-list' });
     for (const c of ev.conflicts) {
       const fixes = h('div', { class: 'cf-fix' }), gd = this.tools && this.tools.guideFor ? this.tools.guideFor(c) : null;
-      fixes.appendChild(h('button', { class: 'btn sm', onclick: function (e) { e.stopPropagation(); self.hoverConflict = c.n; self.flyTo(c.x, c.y, Math.max(self.R.cam.zoom, 22)); } }, ic('locate'), '定位'));
+      const spatial=c.spatial!==false&&Number.isFinite(c.x)&&Number.isFinite(c.y);
+      if(spatial)fixes.appendChild(h('button', { class: 'btn sm', onclick: function (e) { e.stopPropagation(); self.hoverConflict = c.n; self.flyTo(c.x, c.y, Math.max(self.R.cam.zoom, 22)); } }, ic('locate'), c.kind==='line'?'定位相关线路':'定位'));
       // 试算得到的具体调整（v2.3）：一键按建议移动转弯点或车站
       // 支线把既有线路的站台方向拉偏时（v2.4），「保持原站台方向」优先于移动受影响区段的转弯点
       const keepDir = (c.fixes || []).some(function (f) { return f.op === 'platDir'; });
       if (gd && gd.fix) fixes.appendChild(h('button', { class: 'btn sm' + (keepDir ? '' : ' primary'), onclick: function (e) { e.stopPropagation(); self.applyFix(gd.fix); } }, ic('sparkle', 14), gd.fix.label));
-      for (const f of (c.fixes || [])) fixes.appendChild(h('button', { class: 'btn sm' + (f.op === 'platDir' || (!(gd && gd.fix) && (f.op === 'segType' || f.op === 'splitBranch' || f.op === 'normalize' || f.op === 'removeBend')) ? ' primary' : ''), onclick: function (e) { e.stopPropagation(); self.applyFix(f); } }, f.label));
+      for (const f of (c.fixes || [])) fixes.appendChild(h('button', { class: 'btn sm' + (f.op === 'platDir' || f.op === 'autoFit' || (!(gd && gd.fix) && (f.op === 'segType' || f.op === 'splitBranch' || f.op === 'normalize' || f.op === 'removeBend')) ? ' primary' : ''), onclick: function (e) { e.stopPropagation(); self.applyFix(f); } }, f.label));
       const card = h('div', { class: 'cf-card' + (self.hoverConflict === c.n ? ' on' : ''),
         onmouseenter: function () { self.hoverConflict = c.n; },
         onmouseleave: function () { if (self.hoverConflict === c.n) self.hoverConflict = null; },
-        onclick: function () { self.hoverConflict = c.n; self.flyTo(c.x, c.y, Math.max(self.R.cam.zoom, 20)); } },
+        onclick: function () { self.hoverConflict = c.n;if(spatial)self.flyTo(c.x, c.y, Math.max(self.R.cam.zoom, 20)); } },
         h('div', { class: 'cf-top' }, h('span', { class: 'cf-num' }, String(c.n)), h('div', { class: 'cf-msg' }, c.msg)),
         gd && gd.text ? h('div', { class: 'cf-guide' }, ic('target', 14), h('span', null, gd.text)) : null,
         c.how ? h('div', { class: 'cf-how' }, h('b', null, '怎么解决：'), c.how) : null,
@@ -2284,6 +2371,77 @@
     }
   };
   UI.prototype.cardHead = function (icon, badge, title) { return h('div', { class: 'card-head' }, h('span', { class: 'badge ' + badge }, ic(icon)), h('h2', null, title)); };
+  // 游戏风格的下拉菜单（v2.7）：代替系统下拉框，外观跟随主题和界面缩放。用法与系统下拉框相同：读写 el.value，监听 'change'。
+  // o.items：[[值, 文字, 线路（可选，显示线路色块）]]；o.value 当前值；o.label 无障碍名称；o.cls 附加样式。键盘 ↑↓ 选择、Enter 确定、Esc 收起
+  UI.dropdown = function (o) {
+    const items = (o.items || []).map(function (it) { return [String(it[0]), it[1], it[2] || null]; });
+    let val = o.value != null ? String(o.value) : (items[0] ? items[0][0] : ''), pop = null;
+    const sw = function (L) { return L ? h('span', { class: 'dd-sw', style: { background: AX.line(L) } }) : null; };
+    const txt = h('span', { class: 'dd-t' });
+    const btn = h('button', { type: 'button', class: 'dd' + (o.cls ? ' ' + o.cls : ''), 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': o.label || null, 'data-silent': '1' }, txt, h('i', { class: 'dd-c' }, ic('chev', 13)));
+    const sync = function () {
+      const it = items.find(function (x) { return x[0] === val; });
+      txt.replaceChildren.apply(txt, [sw(it && it[2]), h('span', null, it ? it[1] : '')].filter(Boolean));
+      if (CM.I18n) CM.I18n.localize(btn);
+    };
+    // 只在菜单内部滚动（scrollIntoView 会连带滚动后面的面板，触发「滚动即收起」）
+    const reveal = function (el) { if (!pop || !el) return; el.focus({ preventScroll: true }); if (el.offsetTop < pop.scrollTop) pop.scrollTop = el.offsetTop - 4; else if (el.offsetTop + el.offsetHeight > pop.scrollTop + pop.clientHeight) pop.scrollTop = el.offsetTop + el.offsetHeight - pop.clientHeight + 4; };
+    const onKey = function (e) {
+      if (!pop) return;
+      const opts = Array.from(pop.querySelectorAll('.dd-o')), i = opts.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const n = opts.length; if (n) reveal(opts[i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n]); }
+      else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { e.preventDefault(); e.stopPropagation(); opts[i].click(); }
+      else if (e.key === 'Tab') close(true);
+    };
+    const outside = function (e) { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(false); };
+    const away = function (e) { if (e && e.type === 'scroll' && pop && pop.contains(e.target)) return; close(false); };
+    let watch = 0;   // 所在界面重画、按钮被移走时一并收起
+    function close(focus) {
+      if (!pop) return;
+      clearInterval(watch);
+      pop.remove(); pop = null;
+      btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false');
+      window.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', away); document.removeEventListener('scroll', away, true); document.removeEventListener('keydown', onKey, true);
+      if (focus) btn.focus({ preventScroll: true });
+    }
+    const pick = function (v) {
+      const changed = v !== val; val = v; sync(); close(true);
+      if (changed) { snd('soft'); btn.dispatchEvent(new Event('change')); if (o.onChange) o.onChange(v); }
+    };
+    const open = function () {
+      if (pop) { close(true); return; }
+      if (btn.disabled || !items.length) return;
+      pop = h('div', { class: 'dd-pop', role: 'listbox', 'aria-label': o.label || null }, items.map(function (it) {
+        const on = it[0] === val;
+        return h('button', { type: 'button', class: 'dd-o' + (on ? ' on' : ''), role: 'option', 'aria-selected': on ? 'true' : 'false', 'data-silent': '1', onclick: function () { pick(it[0]); } }, sw(it[2]), h('span', { class: 'grow' }, it[1]), on ? ic('check', 14) : null);
+      }));
+      document.body.appendChild(pop);
+      if (CM.I18n) CM.I18n.localize(pop);
+      // 放在按钮下方，下方放不下且上方更宽时放到上方；不超出窗口。菜单随界面缩放（zoom），位置和尺寸按缩放换算
+      const z = (CM.Settings && CM.Settings.scale()) || 1, r = btn.getBoundingClientRect();
+      const v = CM.ui ? CM.ui.viewport() : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      pop.style.maxWidth = Math.max(0, (v.right - v.left - 16) / z) + 'px';
+      pop.style.minWidth = (Math.min(r.width, v.right - v.left - 16) / z) + 'px';
+      const want = Math.min(pop.scrollHeight * z, 320 * z), below = v.bottom - r.bottom - 10, above = r.top - v.top - 10, up = below < want && above > below;
+      const ht = Math.max(0, Math.min(want, up ? above : below));
+      pop.style.maxHeight = (ht / z) + 'px';
+      pop.style.left = (U.clamp(r.left, v.left + 8, Math.max(v.left + 8, v.right - pop.offsetWidth * z - 8)) / z) + 'px';
+      pop.style.top = ((up ? r.top - ht - 4 : r.bottom + 4) / z) + 'px';
+      if (up) pop.classList.add('up');
+      btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
+      window.addEventListener('pointerdown', outside, true); window.addEventListener('resize', away); document.addEventListener('scroll', away, true); document.addEventListener('keydown', onKey, true);
+      watch = setInterval(function () { if (!btn.isConnected) close(false); }, 250);
+      reveal(pop.querySelector('.dd-o.on') || pop.querySelector('.dd-o'));
+      snd('soft');
+    };
+    btn.addEventListener('click', open);
+    btn.addEventListener('keydown', function (e) { if (!pop && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open(); } });
+    Object.defineProperty(btn, 'value', { get: function () { return val; }, set: function (v) { val = String(v); sync(); } });
+    btn.ddClose = close;
+    sync();
+    return btn;
+  };
   UI.prototype.confirm = function (title, text, okLabel, onOk, danger, icon) {
     const self = this;
     const prevCls = this.screen.className;
@@ -2375,7 +2533,9 @@
           row('clock', '停运时段快速掠过', toggle('nightFast'), '地铁停运的 00:00–06:00 按所选速度的 ' + CFG.time.nightFast + ' 倍推进，一天更快过去；结算与客流不受影响'),
           row('hourglass', '高峰慢放', toggle('peakSlow'),'工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度；也可在顶栏的更多倍速中' + (CM.Keys.hint('time.peakSlow') ? '（' + CM.Keys.hint('time.peakSlow') + '）' : '') + '切换'),
           group('建设'),
-          row('graticule', '网格吸附', toggle('gridSnap'), '显示经纬网格' + (CM.Keys.hint('view.grid') ? '（' + CM.Keys.hint('view.grid') + '）' : '') + '时，新车站、线路与转弯点落在网格交叉点')];
+          row('graticule', '网格吸附', toggle('gridSnap'), '显示网格' + (CM.Keys.hint('view.grid') ? '（' + CM.Keys.hint('view.grid') + '）' : '') + '时，新车站、线路与转弯点落在网格交叉点'),
+          row('graticule', '网格单位', seg('gridUnit', [['km', '公里网格'], ['deg', '经纬度网格']]), '公里网格是正方形，一格多远一目了然；经纬度网格按度数划分'),
+          row('ruler', '地图比例尺', toggle('scaleBar'), '在地图边缘显示比例尺，随缩放变化')];
       },
       // 键位（v2.1）：点击按键框后按下新按键或组合键；右键清除；冲突时从原操作上移除并提示
       keys: function () {
@@ -2540,10 +2700,8 @@
       h('div', { class: 'modal-actions' }, h('button', { class: 'btn primary sm', onclick: close }, '返回')));
     this.openScreen(card, close);
   };
-  // 开始游戏 → 选择地图：每张地图可开始新游戏（选择模式）、继续该地图最近的进度，或读取该地图的存档
-  UI.prototype.showNewGame = function () { this.showMapSelect(); };
   // mapId：只显示该地图的进度（从地图选择页进入时）
-  // onBack（v2.5）：返回时回到打开它的界面（如世界地图办公桌上的档案盒）
+  // onBack：返回时回到打开它的界面。
   UI.prototype.showSaveManager = function (inGame, mapId, onBack) {
     const self = this;
     const fileIn = h('input', { type: 'file', accept: '.json,.cmsave,application/json', style: { display: 'none' }, onchange: function (e) { const f = e.target.files[0]; if (f) self.importFile(f, true); e.target.value = ''; } });
@@ -2778,6 +2936,18 @@
   UI.prototype.updateJump = function (p) { if (this.jumpBar) this.jumpBar.style.width = Math.round(p * 100) + '%'; };
   // 推进完成报告：推进一个月给出简短消息（可展开完整报告）；推进一年直接显示报告。
   // 报告：期间时间轴（大事标记）· 城市与交通指标卡（前 → 后与变化）· 城市经济 · 财政收支（经营挑战）· 任务 · 期间大事
+  UI.prototype.showSettlementError = function () {
+    const g = this.g(), close = () => this.closeScreen();
+    const retry = g.settlementRetry?.jump;
+    const date = g.clock.y + '年' + g.clock.m + '月' + g.clock.d + '日';
+    const target = retry && retry.target[0] + '年' + retry.target[1] + '月' + retry.target[2] + '日';
+    this.openScreen(h('div', { class: 'card' },
+      h('h2', null, '时间推进已暂停'),
+      h('p', null, '当前停在 ' + date + '。' + (target ? '重试会继续推进到 ' + target + '。' : '')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: close }, '暂时关闭'),
+        h('button', { class: 'btn primary', onclick: () => { close(); g.retrySettlement(); } }, ic('redo'), '重试推进'))), close);
+  };
   UI.prototype.showJumpResult = function (r) {
     const g = this.g(), self = this, a = r.after;
     const months = (r.to[0] - r.from[0]) * 12 + (r.to[1] - r.from[1]);
@@ -2883,13 +3053,13 @@
     const g = this.g(), self = this;
     const card = h('div', { class: 'card' }, this.cardHead('error', 'b-red', '经营挑战失败'),
       this.callout('bad', 'error', h('div', null, f.reasons.map(function (r) { return h('div', null, '· ' + r); }))),
-      this.kv([['资金', U.fmtMoney(g.econ.funds)], ['满意度', Math.round(g.econ.sat) + ''], ['连续负余额', g.econ.negMonths + ' 个月'], ['满意度过低', g.econ.lowSatMonths + ' 个月']]),
+      this.kv([['资金', U.fmtMoney(f.funds != null ? f.funds : g.econ.funds)], ['满意度', Math.round(g.econ.sat) + ''], ['连续负余额', g.econ.negMonths + ' 个月'], ['满意度过低', g.econ.lowSatMonths + ' 个月']]),
       h('div', { class: 'note', style: { marginTop: '8px' } }, '可以查看财政与指标详情了解恶化原因；读取之前的存档重新经营，或转为自由建造继续发展这座城市（城市经济照常模拟）。'),
       h('div', { class: 'modal-actions' },
         h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openPage('finance', null, { root: true }); } }, ic('coin'), '财政详情'),
         h('button', { class: 'btn', onclick: function () { self.showSaveManager(true); } }, ic('folder'), '读取存档'),
         h('button', { class: 'btn', onclick: function () { self.backToMenu(); } }, ic('home'), '主菜单'),
-        h('button', { class: 'btn primary', onclick: function () { g.econ.mode = 'free'; g.mode = 'free'; g.econ.failed = null; g.logEvent({ tag: '经营', title: '转为自由建造模式继续', desc: '' }); self.closeScreen(); self.toast('已转为自由建造模式', 'info'); self.markUnsaved(); } }, ic('sparkle'), '转为自由建造继续')));
+        h('button', { class: 'btn primary', onclick: function () { g.econ.mode = 'free'; g.mode = 'free'; if(g.rules){g.rules.systems={...g.rules.systems,budget:false};CM.CommunityRules.prepare(g,{rules:g.rules});g.econ.caps=g.caps;} g.econ.failed = null; g.logEvent({ tag: '经营', title: '转为自由建造模式继续', desc: '' }); self.closeScreen(); self.toast('已转为自由建造模式', 'info'); self.markUnsaved(); } }, ic('sparkle'), '转为自由建造继续')));
     this.openScreen(card, function () { self.closeScreen(); });
   };
   UI.prototype.unfoldMetrics = function () {
@@ -2926,7 +3096,7 @@
     for (const k of Object.keys(this.timeOptions)) if (k !== kind) this.toggleTimeOptions(k, false);
     this.toggleMetricsMore(false);
     if (this.tools) this.tools.keys.clear();
-    const r = o.button.getBoundingClientRect(), z = CM.Settings.get('uiScale') || 1, w = o.menu.offsetWidth * z, hh = o.menu.offsetHeight * z;
+    const r = o.button.getBoundingClientRect(), z = CM.Settings.scale(), w = o.menu.offsetWidth * z, hh = o.menu.offsetHeight * z;
     o.menu.style.left = (U.clamp(r.right - w, 8, Math.max(8, window.innerWidth - w - 8)) / z) + 'px';
     o.menu.style.top = (U.clamp(r.bottom + 8, 8, Math.max(8, window.innerHeight - hh - 8)) / z) + 'px';
     o.menu.querySelector('button').focus();

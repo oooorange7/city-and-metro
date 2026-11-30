@@ -26,7 +26,7 @@
       // 打开失败只影响本次操作；下次保存 / 读取仍可恢复，不能整场禁用数据库。
       const fail=function(){if(settled)return;settled=true;resolve(null);};
       let req;
-      try { req = indexedDB.open('city-metro', 1); } catch (e) { fail(); return; }
+      try { req = indexedDB.open(CFG.saves.dbName || 'city-metro', 1); } catch (e) { fail(); return; }
       req.onupgradeneeded = function () { if(!req.result.objectStoreNames.contains('slots'))req.result.createObjectStore('slots'); };
       req.onsuccess = function () {
         if(settled){req.result.close();return;}
@@ -206,6 +206,7 @@
     if (payload && payload.rulesRevision != null && (!Number.isSafeInteger(payload.rulesRevision) || payload.rulesRevision < 0 || payload.rulesRevision > (CFG.RULES_REVISION || 0))) throw new Error('存档使用了当前游戏尚不支持的经营与建设规则，请使用对应版本载入');
     const ok = payload && payload.meta && payload.clock && payload.city && payload.net && payload.econ && payload.tasks;
     if (!ok) throw new Error('存档缺少必要数据');
+    if (payload.net.community && (!Number.isInteger(payload.net.community.v) || payload.net.community.v > 2)) throw new Error('存档使用了当前社区版尚不支持的规则');
     // 存档所属地图（1.4 版之前的存档都是广州）：按该地图的网格尺寸校验
     const mp = CM.MAPS && CM.MAPS[payload.meta.map || 'gz'];
     if (!mp) throw new Error('存档使用的地图「' + payload.meta.map + '」在当前版本中不存在');
@@ -233,6 +234,26 @@
       return { meta: meta, text: text };
     });
   }
+  // 对岸城市的只读线网预览；沿用网页存储重连与迁移校验。
+  const previews = new Map();
+  Save.linePreview = function (slotId) {
+    const meta = Save.slotInfo(slotId);
+    if (!meta) return Promise.reject(new Error('存档不存在'));
+    if (previews.has(meta.key)) return Promise.resolve(previews.get(meta.key));
+    return readSlotText(slotId).then(function (r) {
+      const pl = Save.parseEnvelope(r.text).payload, net = pl.net, q = function (v) { return Math.round(v * 10) / 10; };
+      const out = { segs: [], st: [], lines: Object.keys(net.lines || {}).length, stations: Object.keys(net.stations || {}).length, clock: pl.clock ? [pl.clock.y, pl.clock.m] : null };
+      for (const id in net.segments) {
+        const s = net.segments[id], a = net.stations[s.a], b = net.stations[s.b], L = net.lines[s.line]; if (!a || !b) continue;
+        const pts = [q(a.x), q(a.y)]; for (const p of s.pts || []) pts.push(q(p[0]), q(p[1])); pts.push(q(b.x), q(b.y));
+        out.segs.push([L && L.color || '#8a94a6', s.type || 'underground', pts]);
+      }
+      for (const id in net.stations) { const s = net.stations[id]; out.st.push(q(s.x), q(s.y)); }
+      if (previews.size > 24) previews.clear();
+      previews.set(r.meta.key, out);
+      return out;
+    });
+  };
   // 进度重命名保存在索引中，不重写每个历史快照；读取与导出时将最新名称应用到副本。
   function parseSlot(r) {
     const parsed = Save.parseEnvelope(r.text);
@@ -253,7 +274,8 @@
       const terrainUpgrade = (p.city.terrainRevision || 1) < (mp.data.terrainRevision || 1);
       const displayUpgrade = (p.city.displayRevision || 1) < (mp.data.displayRevision || 1);
       const rulesUpgrade = (p.rulesRevision || 0) < (CFG.RULES_REVISION || 0);
-      if (tv >= (CFG.TRAFFIC_MODEL || 1) && !rulesUpgrade && !p.__mapMigratedFrom && !terrainUpgrade && !displayUpgrade) {
+      const communityUpgrade = CM.Community && !p.tutorial && !p.net.community;
+      if (tv >= (CFG.TRAFFIC_MODEL || 1) && !rulesUpgrade && !communityUpgrade && !p.__mapMigratedFrom && !terrainUpgrade && !displayUpgrade) {
         if (!CM.TrafficCache) return p;
         return CM.TrafficCache.keyFor(parsed.env.body).then(async function (key) {
           Object.defineProperty(p, '__trafficKey', { value: key });
@@ -326,7 +348,7 @@
   };
   Save.fileName = function (meta) {
     const d = meta.date || [0, 0];
-    return '城市与地铁_' + (meta.name || '存档').replace(/[\\/:*?"<>|]/g, '_') + '_' + d[0] + '年' + d[1] + '月.cmsave.json';
+    return (meta.communityVersion?'MetroGame社区版_':'城市与地铁_') + (meta.name || '存档').replace(/[\\/:*?"<>|]/g, '_') + '_' + d[0] + '年' + d[1] + '月.cmsave.json';
   };
   Save.download = function (text, filename) {
     const blob = new Blob([text], { type: 'application/json' });
@@ -338,17 +360,17 @@
   };
   Save.exportSlot = function (slotId) {
     return readSlotText(slotId).then(function (r) {
-      let text = r.text, raw = false;
+      let text = r.text, raw = false, exportMeta=r.meta;
       // 导出是救援入口：地图 / 格式不兼容或校验失败时仍能取出原始文本，不迁移、不改写存储。
       // 可正常读取的存档沿用最新进度名称；其他存档逐字导出，不表示其已经可载入。
-      try { text = JSON.stringify(parseSlot(r).env); } catch (e) { raw = true; }
-      Save.download(text, Save.fileName(r.meta));
+      try { const parsed=parseSlot(r);text = JSON.stringify(parsed.env);exportMeta=Object.assign({},r.meta,{communityVersion:parsed.payload.meta.communityVersion}); } catch (e) { raw = true; }
+      Save.download(text, Save.fileName(exportMeta));
       return { raw: raw };
     });
   };
   Save.exportGame = function (game) {
     const env = Save.envelope(game);
-    Save.download(JSON.stringify(env), Save.fileName({ name: game.name, date: [game.clock.y, game.clock.m] }));
+    Save.download(JSON.stringify(env), Save.fileName({ name: game.name, date: [game.clock.y, game.clock.m],communityVersion:CM.Community?.VERSION }));
   };
   // 导入：校验通过后作为新的手动存档保存，不覆盖已有进度。返回 Promise
   Save.importText = function (text) {

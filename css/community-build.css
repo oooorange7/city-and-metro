@@ -1,0 +1,13 @@
+/* Desktop layout follows the reference fork's direct layer dock and compact hall selector. */
+#dock.mg-map-dock{top:82px;bottom:auto;width:64px;max-height:calc((100dvh - 100px)/var(--uiz,1));padding:6px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;border-radius:16px;gap:2px}
+#dock.mg-map-dock .dockbtn{width:46px;height:40px;min-height:40px;display:flex;flex-direction:column;justify-content:center;gap:2px;border-radius:10px}
+#dock.mg-map-dock .dockbtn .ico{width:18px;height:18px}
+#dock.mg-map-dock .dockbtn .lb{display:block;font-size:9px;line-height:1.1;white-space:nowrap;font-weight:600}
+#dock.mg-map-dock .dock-sep{width:32px;margin:3px 0}
+#dock.mg-map-dock #zoomCtl button{width:46px;height:30px}
+#legendCard{left:88px}
+.mg-hall-control{min-width:0;width:100%}.mg-hall-control .seg-ctl{display:flex;width:100%;flex-wrap:nowrap}
+.mg-hall-control .seg-ctl button{flex:1 1 0;min-width:0;justify-content:center;padding:7px 2px;font-size:12px;white-space:nowrap}
+.st-hall{display:flex;align-items:center;gap:10px;margin:10px 0 7px}.st-hallgrid{flex:none;width:44px;height:44px}.st-hallgrid svg{display:block;width:100%;height:100%}.st-hallmeta{min-width:0}.st-hallmeta b{font-size:16px;font-weight:700}.st-hallmeta .tiny{margin-top:3px}
+.mg-auto-transfer{padding:8px 0 10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+@media (max-height:860px){#dock.mg-map-dock .dockbtn{height:32px;min-height:32px;gap:1px}#dock.mg-map-dock .dockbtn .ico{width:15px;height:15px}#dock.mg-map-dock .dockbtn .lb{font-size:8px}#dock.mg-map-dock .dock-sep{margin:2px 0}#dock.mg-map-dock #zoomCtl button{height:26px}}

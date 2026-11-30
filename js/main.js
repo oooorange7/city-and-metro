@@ -187,7 +187,7 @@
     } else if (isNew) {
       ui.doAutosave();
       // 开局简报：这座城市当时的交通格局（东京为接管银座线）；关闭后打开任务面板
-      const tip = function () { ui.toast('游戏已暂停：先规划线路，再按' + (CM.Keys.hint('pause') ? ' ' + CM.Keys.hint('pause') + ' 或' : '') + ' ▶ 开始。', 'info'); ui.openPage('tasks', null, { root: true }); };
+      const tip = function () { ui.toast('游戏已暂停：先规划线路，再按' + (CM.Keys.hint('pause') ? ' ' + CM.Keys.hint('pause') + ' 或' : '') + ' ▶ 开始。', 'info', { label: '怎么玩？', fn: function () { ui.openPage('guide', 'start', { root: true }); } }); ui.openPage('tasks', null, { root: true }); };
       if (CM.DATA.briefing && ui.showBriefing) ui.showBriefing(tip); else tip();
     } else {
       ui.markSaved(g, Date.now());
@@ -346,7 +346,8 @@
       try { CM.agents.updatePreview(dt, preview, R); } catch (e) { console.error(e); }
     }
     // 跳月 / 跳年期间画面被推进卡片遮住、列车车辆静止：地图降频重绘，把时间留给结算
-    const jumpHold = g && g.jumping && t - lastJumpPaint < CFG.perf.jumpRenderMs;
+    const overlay = !!(g && CM.NetMap && CM.NetMap.isOpen());
+    const jumpHold = overlay || (g && g.jumping && t - lastJumpPaint < CFG.perf.jumpRenderMs);
     // 静止画面降频（v2.5 性能）：暂停、没有操作、没有待补的地图块和动画时每 6 帧才重绘一次，把 CPU 与 GPU 省下来
     const still = !jumpHold && g && isStill(g, t);
     idleN = still ? idleN + 1 : 0;

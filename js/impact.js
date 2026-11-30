@@ -180,6 +180,19 @@
     A.share0 = r.base.metroShare; A.share1 = r.draft.metroShare; A.comm0 = r.base.commute || 0; A.comm1 = r.draft.commute || 0; A.metro0 = r.base.metro; A.metro1 = r.draft.metro;
     const box = h('div', { class: 'imp' });
     if (!opts.noKpi) box.appendChild(Impact.kpis(A, opts.pred));
+    if (r.existingLines?.length && !opts.compact) {
+      box.append(ui.sec('imp-existing', '既有线客流变化', r.existingLines.length + ' 条', function () {
+        const rows = r.existingLines.map(l => {
+          const delta = Math.round(l.after) - Math.round(l.before);
+          return h('tr', null, h('td', null, l.name),
+            h('td', null, U.fmtPeople(l.before)), h('td', null, U.fmtPeople(l.after)),
+            h('td', { class: delta > 0 ? 'good' : delta < 0 ? 'bad' : '' }, (delta > 0 ? '+' : '') + U.fmtNum(delta, 0)));
+        });
+        return h('div', null, h('div', { class: 'note' }, '周平均每日登车人次，换乘上车计入目标线路。'),
+          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+            h('tr', null, h('th', null, '线路'), h('th', null, '建设前'), h('th', null, '建设后'), h('th', null, '变化')), rows)));
+      }, true, 'route'));
+    }
     box.appendChild(h('div', { class: 'imp-why' }, h('div', { class: 'imp-q' }, ic('help', 15), opts.pred ? '预计会怎样，为什么？' : '为什么出现这个结果？'), h('p', { class: 'imp-verdict' }, A.verdict),
       h('ul', { class: 'imp-reasons' }, A.reasons.map(function (x) { return h('li', { class: 'lv-' + x[0] }, ic(x[1], 14), h('span', null, x[2])); }))));
     if (A.tips.length) box.appendChild(h('div', { class: 'imp-tips' }, h('div', { class: 'imp-q' }, ic('sparkle', 15), '可以尝试'),

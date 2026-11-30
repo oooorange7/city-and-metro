@@ -242,7 +242,8 @@
   Eras.bg = function (t) {
     const B = D.bg; if (!B) return null;
     const share = U.interp(B.share, t); if (!(share > 0)) return null;
-    return { share: U.clamp(share, 0, 0.95), speed: U.interp(B.speed, t), wait: U.interp(B.wait, t), fare: B.fare ? U.interp(B.fare, t) : 0, name: B.name || '背景交通', keep: B.roadKeep ? U.interp(B.roadKeep, t) : 0 };
+    return { share: U.clamp(share, 0, 0.95), speed: U.interp(B.speed, t), wait: U.interp(B.wait, t), fare: B.fare ? U.interp(B.fare, t) : 0, name: B.name || '背景交通', keep: B.roadKeep ? U.interp(B.roadKeep, t) : 0,
+      road: B.road ? U.interp(B.road, t) : null, slow: B.slow ? U.interp(B.slow, t) : 1 };   // 路面公交（v3.0）：road 每位乘客占用的路面（相对小汽车乘客），slow 相对汽车的行程时间倍数
   };
 
   // 阶段目标：转为本城专属动态任务（economy.js），只在该阶段的时间窗口内发布

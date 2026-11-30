@@ -2,7 +2,7 @@
 // 各城任务的复合条件（economy.js 的 Tasks.withPlan 按任务编号套用）：原任务的目标成为主体，这里再加上这座城市真正要考核的东西。
 // base：把主体换成更严格的判定（如 direct：同一条线直达）；avoid：[地点, 半径（格）] 连通时不能经过这一带；
 // parts：附加条件，kind 分网络形态 net、覆盖范围 reach、运营结果 ops、成本收益 fin、发展效果 dev；
-// at：地点名（任务锚点、地名表或其他任务的同名锚点）。只影响之后发布的任务，已发布的任务保持原样。
+// at：地点名（任务锚点、地名表或其他任务的同名锚点）。旧任务只迁移明确标记的规则修订。
 (function (CM) {
   const part = function (kind, type, o) { return Object.assign({ kind: kind, type: type }, o); };
   // 网络形态
@@ -14,7 +14,6 @@
   const areaSpace = function (regions, areaName, max) { return part('net', 'spacing', { regions: regions, areaName: areaName, max: max }); };
   const speed = function (kmh) { return part('net', 'lineSpeed', { kmh: kmh }); };
   const cars = function (min) { return part('net', 'lineTrain', { min: min }); };
-  const carsMax = function (max) { return part('net', 'lineTrain', { max: max }); };
   const noSt = function (regions, areaName) { return part('net', 'noStation', { regions: regions, areaName: areaName }); };
   const coTrack = function (target) { return part('net', 'coTrack', { target: target }); };
   const hubs = function (target) { return part('net', 'xferHub', { target: target }); };
@@ -38,6 +37,40 @@
   const pull = function (regions, areaName, target) { return part('dev', 'regionPull', { regions: regions, areaName: areaName, target: target }); };
 
   CM.TaskPlans = {
+    sy: {
+      sy01: { base: 'direct', parts: [riders(10000), cross(1, 300, '过港轨道')] },
+      sy02: { parts: [fac('sy_stadium_f', 0.1)] },
+      sy05: { parts: [fac('sy_ksa', 0.05)] },
+      sy06: { parts: [cross(1, 150, '过中港轨道'), regCov(['warringah'], '北部海滩', 0.08)] },
+      sy07: { parts: [fac('sy_barangaroo_f', 0.15)] },
+      sy09: { parts: [regCov(['hills'], '山区郡', 0.12)] },
+      sy10: { parts: [fac('sy_unsw_f', 0.15)] },
+      sy11: { parts: [cross(2, 300, '过港轨道'), netLoad(1.2)] },
+      sy12: { parts: [fac('sy_wsi', 0.08)] },
+      'sy-g5': { parts: [fac('sy_parra_cbd', 0.12)] },
+      'sy-sc2': { parts: [riders(8000)] },
+    },
+    ny: {
+      ny01: { base: 'direct', parts: [riders(10000)] },
+      ny05: { parts: [fac('ny_hoboken', 0.1)] },
+      ny08: { parts: [netLoad(1.2)] },
+      ny12: { parts: [fac('ny_jfk', 0.08)] },
+      ny13: { parts: [fac('ny_hudsonyards', 0.15)] },
+      'ny-g3': { parts: [fac('ny_fair39', 0.12)] },
+      'ny-sc1': { parts: [fac('ny_yankee_old', 0.1)] },
+    },
+    sg: {
+      sg1: { base: 'direct', parts: [riders(8000)] },
+      sg3: { parts: [fac('sg_jurongind', 0.08)] },
+      sg4: { parts: [fac('sg_gate_wl', 0.12)] },
+      sg6: { parts: [fac('sg_changi', 0.1)] },
+      sg7: { parts: [regCov(['sengkang', 'punggol'], '盛港与榜鹅', 0.2)] },
+      sg8: { parts: [fac('sg_gate_tu', 0.1)] },
+      sg9: { parts: [fac('sg_marinabay', 0.15)] },
+      sg10: { parts: [fac('sg_rws', 0.15)] },
+      'sg-g5': { parts: [fac('sg_jld', 0.15)] },
+      'sg-sc2': { parts: [fac('sg_marinabay', 0.2)] },
+    },
     // 广州：老城与天河双中心、跨珠江、大学城、亚运
     gz: {
       h1: { base: 'direct', parts: [riders(10000)] },
@@ -56,6 +89,23 @@
       'gz-g5': { parts: [fac('gz_pzhz', 0.15)] },
       'gz-g6': { parts: [pull(['luogang'], '萝岗·科学城', 1)] },
       'gz-g7': { parts: [fac('gz_south', 0.2)] },
+    },
+    // 深圳：东西走廊、就业中心西移、机场与高铁枢纽、填海新城
+    sz: {
+      sz1: { base: 'direct', parts: [riders(10000)] },
+      sz2: { parts: [fac('sz_ftport', 0.15)] },
+      sz3: { base: 'direct', parts: [fac('sz_keji', 0.12)] },
+      sz4: { parts: [fac('sz_t12', 0.1)] },
+      sz5: { parts: [fac('sz_uni', 0.12), netLoad(1.2)] },
+      sz7: { parts: [hub('深圳北站', 2), fac('sz_north', 0.2)] },
+      sz8: { parts: [regCov(['qianhai', 'houhai'], '前海与后海', 0.2)] },
+      sz9: { parts: [fac('sz_bantian', 0.15)] },
+      sz10: { parts: [speed(90), fac('sz_t3', 0.15)] },
+      sz11: { parts: [regCov(['guangming'], '光明', 0.15)] },
+      'sz-g2': { base: 'direct' },
+      'sz-g3': { parts: [fac('sz_keji', 0.2)] },
+      'sz-g4': { parts: [fac('sz_qh', 0.2)] },
+      'sz-sc1': { parts: [riders(8000)] },
     },
     // 杭州：不碰西湖、跨钱塘江、新城东进
     hz: {
@@ -107,11 +157,11 @@
       'hk-g3': { parts: [fac('hk_disney', 0.2)] },
       'hk-g4': { parts: [fac('hk_kle', 0.15), pull(['airport'], '启德发展区', 1)] },
     },
-    // 台北：盆地三河、高架中运量、织网换乘、不经台北车站
+    // 台北：盆地三河、织网换乘、不经台北车站；连接目标允许多线换乘，编组和建设方式由玩家决定。
     tp: {
-      tp1: { base: 'direct', parts: [riders(15000)] },
-      tp2: { base: 'direct', parts: [km('elevated', 5), carsMax(4)], desc: '连接木栅、东区与松山机场航站楼一侧。这是一条高架中运量线路：列车不超过 4 节，小半径穿过城区。机场照常运营，范围内只能地下设站或地下穿越。' },
-      tp3: { base: 'direct', parts: [cross(1, 100, '跨淡水河轨道')] },
+      tp1: { base: 'connect', rewardX: 1.5, desc: '让士林、台北车站与公馆接入同一张运营线网，允许通过换乘连通，线路走向与编组由你决定。' },
+      tp2: { base: 'connect', rewardX: 1.5, desc: '让木栅、东区与松山机场航站楼一侧接入同一张运营线网，允许换乘，建设方式与编组由你决定。机场照常运营，范围内只能地下设站或地下穿越。' },
+      tp3: { base: 'connect', parts: [cross(1, 100, '跨淡水河轨道')] },
       tp4: { parts: [hub('忠孝复兴', 2), fac('tp_xinyi_shop', 0.15)] },
       tp5: { parts: [cross(1, 100, '跨淡水河轨道'), regCov(['sanchong'], '三重·芦洲', 0.3)] },
       tp6: { parts: [cross(1, 50, '跨新店溪轨道'), regCov(['zhongyong'], '中和·永和', 0.3)] },
@@ -195,6 +245,44 @@
       'bj-g2': { parts: [commute(['tongzhou'], '通州', 0.08)] },
       'bj-g3': { parts: [pull(['daxing'], '亦庄·大兴', 1)] },
       'bj-g4': { parts: [fac('bj_fzx', 0.15)] },
+    },
+    // 伦敦：过河、郊区化、战后重建、码头区
+    ld: {
+      ld01: { base: 'direct', parts: [riders(4000), recov(0.6)] },
+      ld02: { parts: [km(['surface', 'elevated'], 3), cost(1)] },
+      ld03: { base: 'direct', parts: [areaSpace(['westend', 'citylondon'], '历史城区', 1000)] },
+      ld04: { base: 'direct', parts: [cross(1, 100, '过河隧道')] },
+      ld05: { base: 'loop', baseProps: { at: '大波特兰街', label: '市中心', minKm: 18, minRadials: 1 }, parts: [hubs(4)],
+        desc: '两条线的尽头相隔不远，两家公司却互不相让。把线路连成一个绕过市中心、18 km 以上的环，至少串起 1 条放射线，全网有 4 座以上换乘站。',
+        tips: ['环的北边沿尤斯顿路，南边沿泰晤士河', '历史城区只能走地下，要留足造价', '环上多留换乘站，后面的线路都要接进来'] },
+      ld06: { parts: [regCov(['eastend'], '东区', 0.25)] },
+      ld07: { base: 'direct', parts: [cross(1, 100, '过河隧道'), load(1.3)] },
+      ld08: { base: 'direct', parts: [cross(1, 100, '过河隧道'), fac('ld_wat', 0.1)] },
+      ld1: { base: 'direct', parts: [hub('银行', 2), riders(6000)] },
+      ld2: { base: 'direct', parts: [cross(1, 100, '过河隧道')] },
+      ld3: { base: 'direct', parts: [hub('国王十字-圣潘克拉斯', 2)] },
+      ld4: { parts: [pull(['barnet'], '巴尼特·亨登', 0.8)] },
+      ld5: { parts: [areaSpace(['westend', 'citylondon'], '历史城区', 900)] },
+      ld6: { base: 'direct', parts: [cross(1, 100, '过河隧道'), regCov(['merton'], '温布尔登·默顿', 0.2)] },
+      ld7: { parts: [km(['surface', 'elevated'], 4), pull(['enfield'], '恩菲尔德', 0.6)] },
+      ld8: { base: 'direct', parts: [cost(1.1)] },
+      ld9: { parts: [regCov(['eastend'], '东区', 0.5), recov(0.7)] },
+      ld10: { base: 'direct', parts: [hub('国王十字-圣潘克拉斯', 3), load(1.2)] },
+      ld11: { base: 'direct', parts: [fac('ld_lhr', 0.12)] },
+      ld12: { parts: [km(['elevated', 'surface'], 5), cost(0.8), pull(['isledogs'], '狗岛', 0.6)] },
+      ld13: { base: 'direct', parts: [cross(3, 100, '过河隧道'), fac('ld_cw', 0.2)] },
+      ld14: { parts: [xferOut(['citylondon', 'westend'], '历史城区', 0.8)] },
+      ld15: { parts: [fac('ld_oly', 0.15), regCov(['stratford'], '斯特拉特福·利河谷', 0.5)] },
+      ld16: { base: 'direct', parts: [speed(100), cars(8), load(1.1)] },
+      ldd1: { parts: [hubs(8)] },
+      ldd2: { parts: [km(['surface', 'elevated'], 6), pull(['metroland'], '大都会乡土', 0.6)] },
+      ldd3: { parts: [fac('ld_parkroyal', 0.12)] },
+      ldd4: { parts: [cost(1)] },
+      ldd5: { parts: [xferOut(['citylondon'], '伦敦城', 0.85)] },
+      'ld-sc1': { parts: [cross(3, 100, '过河隧道')] },
+      'ld-sc2': { parts: [km(['elevated', 'surface'], 4)] },
+      'ld-g1': { parts: [fac('ld_cw', 0.15)] },
+      'ld-g2': { parts: [regShare(['stratford'], '斯特拉特福', 0.05)] },
     },
     // 东京：通勤地狱、副都心、直通运转、跨湾
     tk: {

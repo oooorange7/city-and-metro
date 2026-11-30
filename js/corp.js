@@ -34,15 +34,7 @@
       { key: 'low', name: '竞争报价', sub: 0, ap: 1.0, win: 0.78 }],
   };
 
-  const FLAVOR = {
-    cn: { name: 'PPP 特许经营', from: 2002, note: '参照中国内地 2000 年代起的地铁 PPP 与特许经营' },
-    hk: { name: '铁路＋物业', from: 1980, note: '参照香港以沿线物业开发收益支持铁路建设的做法' },
-    tw: { name: '联合开发与 BOT', from: 1990, note: '参照台北捷运的联合开发与 BOT' },
-    fr: { name: '特许经营', from: 1900, note: '参照巴黎市建设隧道、由运营公司特许经营地铁的做法' },
-    jp: { name: '公私合作', from: 1970, note: '参照日本地方政府与民间企业合资建设、运营轨道的做法' }
-  };
-  const MAP_FLAVOR={gz:'cn',hz:'cn',wh:'cn',sh:'cn',bj:'cn',hk:'hk',tp:'tw',pa:'fr',tk:'jp'};
-  Corp.flavor = function (g) { return g ? FLAVOR[MAP_FLAVOR[g.mapId]] || null : null; };
+  Corp.flavor = function (g) { const map = g && CM.MAPS[g.mapId]; return g ? CM.Traits.FLAVOR[(map ? map.data : CM.DATA).corpFlavor] || null : null; };
   Corp.enabled = function (g) { return !!g && !!g.econ && g.econ.mode === 'challenge' && !g.tutorial && !CM.DATA.noDynTasks && !!Corp.flavor(g); };
   Corp.grade = function (r) { return r >= 80 ? 'A' : (r >= 60 ? 'B' : (r >= 40 ? 'C' : 'D')); };
   // 履约信誉与拨款：50 分 ×1.00，100 分 ×1.05，0 分 ×0.95
@@ -119,7 +111,7 @@
       let E = 0, n = 0; const seen = new Set();
       for (const r of C.routes) if (r.lineId === x.lid) for (const k of r.stIdx) {
         const s = C.stations[k], tbl = CFG.cost.station[s.type] || CFG.cost.station.underground;
-        if (s.size !== 'L' && !seen.has(k)) { seen.add(k); E += (tbl.L - tbl[s.size]) * ci; n++; }
+        if (!seen.has(k)) { seen.add(k); if(CM.Community?.enabled(g)){const cars=CM.Metro.platformCars(s);if(cars<8){E+=CM.Metro.stationCost(s.type,'M',g.clock.y)*(8-cars)*.065;n++;}}else if(['S','M'].includes(s.size)){E += (tbl.L - tbl[s.size]) * ci; n++;} }
       }
       if (E <= 0) continue;
       return { line: x.lid, lf: x.lf, cars: x.cars, n: n, est: Math.round(E * 1.1 / 1000) * 1000 };
@@ -144,7 +136,7 @@
         const L = g.net.lines[c.line];
         t = { type: 'upgrade', line: c.line, cars0: c.cars, est: c.est, buildM: 30, forecast: 0,
           title: '「' + L.name + '」扩容改造 PPP',
-          desc: L.name + ' 早高峰满载率 ' + U.fmtPct(c.lf, 0) + '，列车只有 ' + c.cars + ' 节。公司投资把沿线 ' + c.n + ' 座车站升级为大型站、列车加长到 8 节；政府不给建设补助，改造完成后按可用性付费分 8 年支付。' };
+          desc: L.name + ' 早高峰满载率 ' + U.fmtPct(c.lf, 0) + '，目前仅支持 ' + c.cars + ' 节。公司投资把沿线 ' + c.n + ' 座站台加长到 8 节（站厅规模独立），并调整配车；政府不给建设补助，改造完成后按可用性付费分 8 年支付。' };
       }
       t.id = 'P' + (P.seq++); t.offered = ym; t.expires = ym + RULE.life; t.bid = null;
       return Corp.terms(t);
@@ -183,8 +175,8 @@
     return { conn: !!sc.ok, lf: lf, lim: lim, crowd: lf <= lim, n: (sc.ok ? 1 : 0) + (lf <= lim ? 1 : 0), inn: inn, r: c.forecast > 0 && ctx.sd ? inn / c.forecast : null };
   };
   // 物业收益与持有成本记入车站商业收入 / 成本（月末流水按月汇总），其余逐笔记入合同收支
-  const pay = function (g, c, key, v, note) { if (!(v > 0.05)) return; const prop = key === 'prop'; g.econ.income(prop ? 'commerce' : 'ppp', v); c.paid[key] = (c.paid[key] || 0) + v; if (!prop) g.econ.log('ppp', v, 'gen', note + '：' + c.title, when(g)); };
-  const charge = function (g, c, key, v, note) { if (!(v > 0.05)) return; const hold = key === 'hold'; g.econ.spend(hold ? 'todCost' : 'pppOut', v); c.paid[key] = (c.paid[key] || 0) + v; if (!hold) g.econ.log('pppOut', -v, 'gen', note + '：' + c.title, when(g)); };
+  const pay = function (g, c, key, v, note) { if (!(v > 0.05)) return; const prop = key === 'prop'; if(CM.Community?.enabled(g)&&['ap','mrg'].includes(key))g.econ.cur.communityPppOps=(g.econ.cur.communityPppOps||0)+v; g.econ.income(prop ? 'commerce' : 'ppp', v); c.paid[key] = (c.paid[key] || 0) + v; if (!prop) g.econ.log('ppp', v, 'gen', note + '：' + c.title, when(g)); };
+  const charge = function (g, c, key, v, note) { if (!(v > 0.05)) return; const hold = key === 'hold'; if(CM.Community?.enabled(g)&&key==='share')g.econ.cur.communityPppOps=(g.econ.cur.communityPppOps||0)-v; g.econ.spend(hold ? 'todCost' : 'pppOut', v); c.paid[key] = (c.paid[key] || 0) + v; if (!hold) g.econ.log('pppOut', -v, 'gen', note + '：' + c.title, when(g)); };
   const close = function (g, P, c, status, why) {
     c.status = status; c.closed = g.ym(); if (why) c.why = why;
     P.contracts.splice(P.contracts.indexOf(c), 1); P.closed.push(c); if (P.closed.length > 30) P.closed.shift();

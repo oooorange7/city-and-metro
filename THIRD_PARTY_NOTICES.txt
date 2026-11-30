@@ -11,7 +11,10 @@ Included license text: licenses/ODbL-1.0.txt
 
 js/geo_gz.js (Guangzhou), js/geo_hz.js (Hangzhou), js/geo_hk.js (Hong Kong),
 js/geo_tk.js (Tokyo), js/geo_tp.js (Taipei), js/geo_pa.js (Paris),
-js/geo_wh.js (Wuhan) and js/geo_sh.js (Shanghai) contain preprocessed
+js/geo_wh.js (Wuhan), js/geo_sh.js (Shanghai), js/geo_bj.js (Beijing),
+js/geo_sz.js (Shenzhen), js/geo_ld.js (London), js/geo_sg.js (Singapore),
+js/geo_ny.js (New York), js/geo_sy.js (Sydney), js/geo_nj.js (Nanjing),
+and js/geo_mi.js (Miami) contain preprocessed
 OpenStreetMap geographic data,
 including waterways, roads, railways, green areas, boundaries and place names.
 That database remains available under ODbL 1.0. The game's non-commercial
@@ -60,3 +63,18 @@ Included license text: licenses/Simple-Icons-CC0-1.0.txt
 Adaptation: theme-dependent currentColor, cropped empty viewBox margins;
 the original path and proportions are unchanged. Bundled locally; no CDN requests.
 Brand names and marks remain the property of their respective owners.
+
+Metro Game community modifications / 社区版改动来源
+--------------------------------------------------
+Base game: VinsonFung/city-and-metro, original notices retained.
+Map updates and selected game features from VinsonFung/city-and-metro 3.0.0
+(54e6f699ebe3fdb89c181ec5192629f572d2b7fc).
+Reference fork: https://github.com/NACHN/city-and-metro
+Reference revision: 00b8eebca6554dad52f1d55bcb7b626fc4e50b5f
+Adapted difficulty/setup UI, preset/dependency definitions, time-based demand
+and job-accessibility algorithms. Economic/rule integration and bug fixes
+were modified for the original simulation core and community platform and interchange systems.
+Added Guangzhou 60 x 48 km, Shanghai 60 x 48 km and Urumqi map data.
+These changes retain the project's non-commercial license (LICENSE.txt).
+The geographic databases in js/geo_gz2.js, js/geo_sh2.js and js/geo_wlmq.js
+remain (c) OpenStreetMap contributors, under ODbL 1.0 as described above.

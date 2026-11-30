@@ -22,3 +22,7 @@ node_modules/
 *.log
 *.tmp
 
+# Local test runs and exported game saves
+/reports/
+*.cmsave.json
+

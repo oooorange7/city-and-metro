@@ -7,7 +7,7 @@
   const U = CM.U;
   const BG = { trains: [], boats: [], key: '', routes: [], ferries: [] };
   CM.BgTransit = BG;
-  const REGION_KEY = { '中国内地': 'cn', '中国香港': 'hk', '中国台湾': 'tw', '日本': 'jp', '法国': 'eu' };
+  const REGION_KEY = { '中国内地': 'cn', '中国香港': 'hk', '中国台湾': 'tw', '日本': 'jp', '法国': 'eu', '英国': 'eu' };
   const TRAIN_COL = { jp: ['#3a9a4a', '#f08a24', '#2a8fd0', '#c9c3b6'], eu: ['#2f4f3f', '#6b2f2a', '#3a4a6a'], hk: ['#7a2e2a', '#2f5a8a'], cn: ['#2f6b3a', '#3a5a8a'], tw: ['#e9eef2', '#2f5a8a'] };
   const CAR_L = 0.09, CAR_GAP = 0.012;   // 车厢长度与间隙（格）
   const pick = function (a) { return a[Math.floor(Math.random() * a.length)]; };
@@ -78,7 +78,7 @@
   };
   // 年份或地图变化时调整列车与渡轮的数量
   BG.sync = function (g) {
-    const D = CM.DATA, y = g.clock.y, key = (CM.mapId || '') + ':' + y + ':' + g.city.N;
+    const D = CM.DATA, y = g.clock.y, t = g.year(), key = (CM.mapId || '') + ':' + y + ':' + g.city.N + ':' + (CM.BgNet?.keyAt(t) || '');
     if (key === BG.key && BG.city === g.city) return;
     if (BG.city !== g.city) { BG.trains = []; BG.boats = []; }
     BG.city = g.city;
@@ -90,7 +90,7 @@
     while (BG.trains.length < nT) BG.trains.push(newTrain(BG.routes, rk));
     for (let i = nT; i < BG.trains.length; i++) BG.trains[i].out = true;   // 多出的列车驶到线路尽头后不再出现
     // 渡轮：航线按年份出现；船数随背景交通比重相对开局时的变化增减（至少一艘）
-    const fv = ((D.bgViz && D.bgViz.ferries) || []).filter(function (f) { return (!f.from || y >= f.from) && (!f.to || y <= f.to); });
+    const fv = ((D.bgViz && D.bgViz.ferries) || []).filter(function (f) { return (!f.from || y >= f.from) && (!f.to || y <= f.to); }).concat(CM.BgNet?.ferries(t) || []);
     const s0 = D.bg ? U.interp(D.bg.share, CM.CFG.START.y) : 0, ratio = s0 > 0 ? U.clamp(share / s0, 0.2, 1.2) : 1;
     BG.ferries = fv.map(function (f) { return { f: f, r: ferryRoute(f, g.city) }; });
     const boats = [];
