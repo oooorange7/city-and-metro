@@ -2992,6 +2992,7 @@
     this.drawMetro(ctx, ui);
     if (t > 0.05 && this.layer === "none") this.drawStationModels(ctx, g.draft && g.draft.compiled || g.compiled, under);
     CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
+    CM.Juris?.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
     if (CM.BgTransit && this.game === CM.game) CM.BgTransit.draw2D(ctx, this, agentAlpha);
     if (agents) agents.drawTrains(ctx, this, ui);
@@ -4835,7 +4836,7 @@
     for (const m of list.sort((a,b)=>(a.h||0)-(b.h||0))) {
       if(m.shared)continue;const eh=m.h??CFG.metro.height.elevated,s = m.s;
       const E = ERA_ST[m.pal] || ERA_ST[m.era] || ERA_ST.current, glass = E.glass ? dim(E.glass) : glass0, roof = E.roof ? dim(E.roof) : roof0, slab = E.slab ? dim(E.slab) : slab0, pier = E.pier ? dim(E.pier) : pier0, wall = E.wall ? dim(E.wall) : glass;
-      const len = s.platformCars ? CM.Metro.platformHalf(s) / CFG.CELL_M : (SM_LEN[s.size] || 0.36), ca = Math.cos(m.a), sa = Math.sin(m.a), off = m.off || 0;
+      const len = s.platformCars ? CM.Metro.platformHalf(s,m.lid) / CFG.CELL_M : (SM_LEN[s.size] || 0.36), ca = Math.cos(m.a), sa = Math.sin(m.a), off = m.off || 0;
       // 以站台方向为轴的矩形：沿轴 along ± hl，横向 side ± hw（换乘站的并排站台整体横移 off）
       const R4 = function (along, side, hl, hw) { side += off; const cx = s.x + ca * along - sa * side, cy = s.y + sa * along + ca * side; return [[cx - ca * hl + sa * hw, cy - sa * hl - ca * hw], [cx + ca * hl + sa * hw, cy + sa * hl - ca * hw], [cx + ca * hl - sa * hw, cy + sa * hl + ca * hw], [cx - ca * hl - sa * hw, cy - sa * hl + ca * hw]]; };
       const bc = m.tc || m.col, band = E.glow ? bc : mixRgb(roof, bc, m.tc ? 0.9 : 0.75);   // 屋面色带：主题色优先，否则线路色
@@ -4904,7 +4905,7 @@
         // 换乘站每条线路的地面 / 高架站台都占地（v2.3，与车站模型的站台一致）
         for (const p of Renderer.platformsOf(net, st, MT.stationLines(net, id))) {
           if (p.t === 'underground') continue;
-          const a = p.a, ca = Math.cos(a), sa = Math.sin(a), len = st.platformCars ? MT.platformHalf(st) / CFG.CELL_M : (ST_LEN[st.size] || 0.4), n = Math.ceil(len * 2 / MT_STEP);
+          const a = p.a, ca = Math.cos(a), sa = Math.sin(a), len = st.platformCars ? MT.platformHalf(st,p.lid) / CFG.CELL_M : (ST_LEN[st.size] || 0.4), n = Math.ceil(len * 2 / MT_STEP);
           for (let q = 0; q <= n; q++) { const s = -len + 2 * len * q / n; mark(st.x + ca * s - sa * p.off, st.y + sa * s + ca * p.off, ST_HALF); }
         }
       }
@@ -4935,7 +4936,7 @@
     const changed = function (id, kind) {
       if (kind === 'seg') { const a = d.net.segments[id], b = off.segments[id]; return !b || a.type !== b.type || a.curve !== b.curve || MT.trackKey(a) !== MT.trackKey(b); }
       const a = d.net.stations[id], b = off.stations[id];
-      return !b || a.x !== b.x || a.y !== b.y || a.type !== b.type || a.size !== b.size || a.platformCars !== b.platformCars || JSON.stringify(a.lv || null) !== JSON.stringify(b.lv || null) || MT.platDirsChanged(off, d.net, id);
+      return !b || a.x !== b.x || a.y !== b.y || a.type !== b.type || a.size !== b.size || a.platformCars !== b.platformCars || JSON.stringify(a.plats || null) !== JSON.stringify(b.plats || null) || JSON.stringify(a.lv || null) !== JSON.stringify(b.lv || null) || MT.platDirsChanged(off, d.net, id);
     };
     const dm = this.metroMaskOf(d.net, changed), cur = this._mt ? this._mt.mask : new Map(), boxes = [];
     dm.forEach(function (bits, c) {

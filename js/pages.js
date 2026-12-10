@@ -352,7 +352,7 @@
     const el = h('div');
     const official = g.net.stations[id];
     // 车站形式；天地换乘车站列出各层站台（如「地下 + 高架」）
-    const desc = function (x, n) { return CFG.metro.sizeName[x.size] + '站厅 · ' + M.platformCars(x) + ' 节站台 · ' + (x.lv ? M.levelsText(M.stationLevels(n, id)) : CFG.metro.typeName[x.type]); };
+    const desc = function (x, n) { return CFG.metro.sizeName[x.size] + '站厅 · ' + [...new Set(M.platformRange(n,x))].join('–') + ' 节站台 · ' + (x.lv ? M.levelsText(M.stationLevels(n, id)) : CFG.metro.typeName[x.type]); };
     const lines = M.stationLines(net, id).map(function (l) { return net.lines[l]; }).filter(Boolean);
     el.appendChild(h('div', { class: 'row', style: { flexWrap: 'wrap', marginBottom: '8px' } }, lines.length ? lines.map(function (l) { return h('span', { class: 'tag', style: { background: AX.line(l) + '22', color: AX.line(l) } }, '● ' + l.name); }) : h('span', { class: 'tag' }, '未接入线路'), lines.length > 1 ? h('span', { class: 'tag xfer' }, s.lv ? '⇄ 天地换乘' : '⇄ 换乘站') : null, h('span', { class: 'tag' }, desc(s, net)), !official ? h('span', { class: 'tag info' }, '草案中（未建成）') : null, h('span', { class: 'grow' }), this.favBtn('stations', id)));
     // 分页（v2.1 第二轮）：「概况」只看客流与服务，「建设」集中规模、站台、方向、绘线与拆除；名称点标题修改。草案中的新站只有建设页
@@ -415,9 +415,9 @@
         if (activeLines.length > 1) b.appendChild(h('div', { class: 'small' }, '站内换乘：' + activeLines.map(function (l) { return l.name; }).join('、')));
         const acc = g.model.net.acc;
         const xs = acc.transfers.filter(function (t) { return t.a === k; });
-        if (xs.length) for (const t of xs) { const o = C.stations[t.b],row=h('div', { class: 'small clickable', style: { padding: '3px 4px' }, onclick: function () { self.select({ kind: 'station', id: o.id }); } }, (t.inside?(t.kind==='vertical'?'上下换乘：高差 '+Math.round(t.rise)+' m':'站内通道：'+Math.round(t.distanceM??t.m)+' m'):'站外换乘：步行 '+Math.round(t.m)+' m')+'（约 '+Math.max(1,Math.ceil(t.minutes??t.m/CFG.walk.mPerMin))+' 分钟）至「'+o.name+'」');if(t.inside&&t.kind!=='vertical'&&CM.Community?.passageDaily){const flow=h('div',{class:'tiny muted'});row.append(flow);self.live.push(()=>{if(g.model.net.C===C)flow.textContent='通道日通行 '+U.fmtPeople(CM.Community.passageDaily(g.model,k,t.b))+' 人次（双向）';});}b.appendChild(row); }
+        if (xs.length) for (const t of xs) { const o = C.stations[t.b],row=h('div', { class: 'small clickable', style: { padding: '3px 4px' }, onclick: function () { self.select({ kind: 'station', id: o.id }); } }, (t.inside?(t.kind==='vertical'?'上下换乘：高差 '+Math.round(t.rise)+' m':'站内通道：'+Math.round(t.distanceM??t.m)+' m'):'站外换乘：步行 '+Math.round(t.m)+' m')+'（约 '+Math.max(1,Math.ceil(t.minutes??t.m/CFG.walk.mPerMin))+' 分钟）至「'+o.name+'」');if(t.inside&&t.kind!=='vertical'&&CM.Community?.passageDaily){const flow=h('div',{class:'tiny muted'});row.append(flow);self.live.push(()=>{if(g.model.net.C===C)flow.textContent='通道日通行 '+U.fmtPeople(CM.Community.passageDaily(g.model,k,t.b))+' 人次（双向）'+(t.link!=null&&CM.Community.passagePeak(g.model,t.link)>.8?' · 高峰负荷 '+U.fmtPct(CM.Community.passagePeak(g.model,t.link),0):'');});}b.appendChild(row); }
         if (activeLines.length <= 1 && !xs.length) b.appendChild(h('div', { class: 'note' }, '暂无已启用换乘，可建设站内通道；附近运营车站也可通过 '+CFG.walk.transferMaxM+' m 以内的道路步行换乘。'));
-        for(const t of net.community?.transfers||[])if((t.a===id||t.b===id)&&!g.net.community?.transfers.some(o=>o.id===t.id))b.appendChild(h('div',{class:'note'},'待建通道：至「'+(net.stations[t.a===id?t.b:t.a]?.name||'新站')+'」，确认建设后启用。'));
+        for(const t of CM.Community.transfers(net))if((t.a===id||t.b===id)&&!M.links(g.net)[t.id])b.appendChild(h('div',{class:'note'},'待建通道：至「'+(net.stations[t.a===id?t.b:t.a]?.name||'新站')+'」，确认建设后启用。'));
         return b;
       }, true));
       el.appendChild(this.sec('st-cover', '步行覆盖', '', function () { return self.coverBlock(s, k, false); }));
@@ -571,13 +571,13 @@
     }
     for (const t of trains) {
       const rt = t.rt, w = t.w, A = C.stations[w.a], B = C.stations[w.b];
-      const minCars = rt.cars, limiting = rt.stIds.filter(function (sid) { return M.platformCars(C.stations[C.sIndex.get(sid)]) === minCars; });
+      const minCars = rt.cars, limiting = rt.stIds.filter(function (sid) { return M.platformCars(C.stations[C.sIndex.get(sid)],rt.lineId) === minCars; });
       const atMax = w.freq >= mc.fMax - 0.5;
       const helpsHere = limiting.indexOf(id) >= 0;
       const segRef = rt.segRefs[w.leg];
       const locate = h('button', { class: 'btn sm', onclick: function () { self.flyTo((A.x + B.x) / 2, (A.y + B.y) / 2, Math.max(self.R.cam.zoom, 20)); if (segRef) self.select({ kind: 'seg', id: segRef.id }); } }, '定位瓶颈区间');
       const lengthen = minCars < 8 ? h('button', { class: 'btn sm primary', onclick: function () {
-        g.edit(function (n) { for (const sid of limiting) if (n.stations[sid]) n.stations[sid].platformCars = Math.min(8,minCars+2); });
+        g.edit(function (n) { for (const sid of limiting) if (n.stations[sid]) M.setPlatformCars(n,sid,rt.lineId,Math.min(8,minCars+2)); });
         self.toast('已在草案中加长 ' + limiting.length + ' 座站台至 '+Math.min(8,minCars+2)+' 节，站厅保持', 'info');
       } }, '加长 '+limiting.length+' 座站台') : null;
       item('bad', '列车运力不足 · ' + rt.label, A.name + '—' + B.name + ' 区间工作日' + (w.p === 0 ? '早' : '晚') + '高峰断面约 ' + U.fmtInt(w.load) + ' 人/时，超过运力 ' + U.fmtInt(w.capH) + ' 人/时（' + U.fmtNum(w.freq, 1) + ' 列/时' + (atMax ? '，已达发车上限' : '') + '，' + minCars + ' 节编组）。' +
@@ -1383,7 +1383,12 @@
   };
   UI.prototype.pageTabs = function (tabs, cur, onPick) {
     const bar = h('div', { class: 'ptabs', role: 'tablist' });
-    for (const t of tabs) bar.appendChild(h('button', { class: t[0] === cur ? 'on' : '', role: 'tab', 'aria-selected': t[0] === cur ? 'true' : 'false', 'data-silent': '1', onclick: function () { if (t[0] !== cur) { snd2('soft'); onPick(t[0]); } } }, CM.icon(t[2], 15), h('span', null, t[1])));
+    for (const [id, label, icon, count] of tabs) {
+      bar.appendChild(h('button', { class: id === cur ? 'on' : '', role: 'tab', 'aria-selected': String(id === cur), 'data-silent': '1',
+        onclick: function () { if (id !== cur) { snd2('soft'); onPick(id); } } },
+        icon ? CM.icon(icon, 15) : null, h('span', null, label),
+        count == null ? null : h('small', { class: 'tk-tab-count' }, String(count))));
+    }
     return bar;
   };
   const snd2 = function (n) { if (CM.Sound) CM.Sound.play(n); };
@@ -1706,7 +1711,7 @@
   const serviceOf = function (r) { return (r.interest || 0) + (r.principal || 0) + (r.penalty || 0); };
   UI.prototype.ledgerBlock = function () {
     const g = this.g(), E = g.econ, c = E.cur, free = E.isFree(), oi = E.opsIndex(g.clock.y), M = function (v) { return U.fmtMoney(v || 0); };
-    let st = 0; for (const s of g.compiled.stations) st += CFG.ops.stationDaily[s.size] * oi;
+    const st = CM.Metro.stationOpsBase(g.compiled) * oi;
     const box = h('div');
     const group = function (title, rows, cls) { box.appendChild(h('div', { class: 'fl-g ' + (cls || '') }, h('div', { class: 'fl-h' }, title), this.kv(rows))); }.bind(this);
     if (!free) box.appendChild(this.kv([['期初一般资金', M(c.start)], ['期初建设专项资金', M(c.capexStart)]]));
@@ -1714,10 +1719,12 @@
     if (!free) group('融资到账（不计入收入）', [['债券募集 → 建设专项资金', '+ ' + M(c.bond)]], 'fin');
     if(c.capitalGrant)group('项目预算到账（不计入经营收入）',[['政府建设预算 → 建设专项资金','+ '+M(c.capitalGrant)]],'fin');
     group('建设支出', [['建设与拆迁', '− ' + M(buildOf(c))], !free ? ['其中由专项资金支付', M(c.capexUse)] : null], 'out');
-    group('运营成本', [['列车运行与车站', '− ' + M(c.ops)], c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
+    group('运营成本', [['列车、车站与换乘通道', '− ' + M(c.ops)], c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
     if (!free && (c.pppOut || g.corp)) group('合同支出', [['保证金、地价、超额分成与违约金', '− ' + M(c.pppOut)]], 'out');
     if (!free) group('偿债', [['利息', '− ' + M(c.interest)], ['本金偿还', '− ' + M(c.principal)], ['逾期费用', '− ' + M(c.penalty)]], 'debt');
-    box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '每日运营成本约 ' + U.fmtMoney(((g.model.daily && g.model.daily.carKm) || 0) * CFG.ops.carKmCost * oi + st) + '（列车运行 + ' + g.compiled.stations.length + ' 座车站），票款与运营成本逐日结算；利息与本金在每月初拨款之后支付。'));
+    const daily = g.model.daily;
+    const estimatedOps = ((daily?.carKmW ?? daily?.carKm ?? 0) * CFG.ops.carKmCost * oi) + st;
+    box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '每日运营成本约 ' + U.fmtMoney(estimatedOps) + '（列车、车站与换乘通道）。票款与运营成本逐日结算，利息与本金在每月初拨款之后支付。'));
     if (E.ledger.length) {
       const t = h('table', { class: 'tbl', style: { marginTop: '8px' } }, h('tr', null, h('th', null, '月份'), h('th', null, '财政收入'), !free ? h('th', null, '融资') : null, h('th', null, '建设'), h('th', null, '运营'), !free ? h('th', null, '偿债') : null, h('th', null, '期末')));
       for (const r of E.ledger.slice(-12).reverse()) t.appendChild(h('tr', null, h('td', null, r.y + '.' + r.m), h('td', null, U.fmtYi(incomeOf(r), 2)), !free ? h('td', null, r.bond ? U.fmtYi(r.bond, 2) : '—') : null, h('td', null, U.fmtYi(buildOf(r), 2)), h('td', null, U.fmtYi(r.ops || 0, 2)), !free ? h('td', null, serviceOf(r) ? U.fmtYi(serviceOf(r), 2) : '—') : null, h('td', { class: r.end < 0 ? 'bad' : '' }, free ? '—' : U.fmtYi(r.end, 1))));
@@ -2108,12 +2115,14 @@
     if (tab === 'ppp' && !corp) tab = 'active';
     this.taskTab = tab;
     const el = h('div', { class: 'tk-page' });
-    const tabs = [['active', '进行中 ' + T.active.length, 'flag'], ['done', '已完成 ' + T.done.length, 'check'], ['failed', '未完成 ' + T.failed.length, 'error']];
-    if (!g.tutorial || tab === 'todo') tabs.unshift(['todo', '待办', 'flag']);
-    if (corp) tabs.push(['ppp', '合同' + (g.corp ? ' ' + (g.corp.tenders.length + g.corp.contracts.length) : ''), 'briefcase']);
-    el.appendChild(this.pageTabs(tabs, tab, function (t) {
+    const tabs = [['active', '进行中', null, T.active.length], ['done', '已完成', null, T.done.length], ['failed', '未完成', null, T.failed.length]];
+    if (!g.tutorial || tab === 'todo') tabs.unshift(['todo', '待办']);
+    if (corp) tabs.push(['ppp', '合同', null, g.corp ? g.corp.tenders.length + g.corp.contracts.length : null]);
+    const tabBar = this.pageTabs(tabs, tab, function (t) {
       self.taskTab = t; const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'tasks') top.id = t; self.renderPage(false); self.rBody.scrollTop = 0;
-    }));
+    });
+    tabBar.classList.add('tk-tabs');
+    el.appendChild(tabBar);
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
     if (tab === 'todo') {

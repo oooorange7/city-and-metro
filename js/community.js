@@ -2,7 +2,7 @@
 // Metro Game community systems. Original City and Metro © VinsonFung; non-commercial only.
 (function (CM) {
   const C = CM.Community = {}, M = CM.Metro, U = CM.U, CFG = CM.CFG;
-  C.VERSION = '0.10.0'; C.SIZES = ['S', 'M', 'L', 'XL', 'XXL'];C.MANUAL_TRANSFER_M=500;
+  C.VERSION = '0.11.0'; C.SIZES = ['S', 'M', 'L', 'XL', 'XXL'];C.MANUAL_TRANSFER_M=800;
   CFG.saves.prefix='metro-game.community.';CFG.saves.dbName='metro-game-community';
   C.PROFILES = { easy: { name: '简单', service: 1.3, funds: 1.25 }, normal: { name: '一般', service: 1.1, funds: 1 }, hard: { name: '困难', service: 1, funds: .85 }, real: { name: '真实', service: .95, funds: .75 } };
   C.preferences = { profile: 'normal', finance: true, autoTransferM:250 };
@@ -27,10 +27,11 @@
     return { v: 2, enabled: !opts.tutorial, profile: opts.mode === 'free' ? 'sandbox' : (opts.profile || C.preferences.profile),
       finance: opts.mode !== 'free' && !opts.tutorial && (opts.finance == null ? C.preferences.finance : opts.finance),
       autoTransferM:legacy?0:(opts.autoTransferM==null?C.preferences.autoTransferM:opts.autoTransferM),autoTransferExcluded:[],
-      legacy: !!legacy, transfers: [], seq: 1, financeYm: null, budget: {}, monthly: [], operatingBaseline: null };
+      legacy: !!legacy, financeYm: null, budget: {}, monthly: [], operatingBaseline: null };
   };
   C.initialize = function (g, opts) { g.net.community = C.makeState(Object.assign({}, opts, opts.community || {}), false); };
   C.restore = function (g, s) {
+    C.migrateLinks(g.net);
     if (g.net.community) {const st=g.net.community;st.autoTransferM=st.autoTransferM||0;st.autoTransferExcluded=st.autoTransferExcluded||[];if(C.removeLegacyFacilities)C.removeLegacyFacilities(g,s);return;}
     const st = g.net.community = C.makeState({ mode: g.mode, tutorial: g.tutorial }, true);
     g.communityMigrated = st.enabled;
@@ -47,7 +48,7 @@
   C.freezePlatforms=function(net){if(!C.state(net)?.enabled)return;for(const s of Object.values(net.stations))if(s.platformCars==null){s.platformCars=M.platformCars(s);s.legacyPlatformCars=s.platformCars;}};
   C.referenceCost = function (g, days, year) {
     const comp = g.compiled, oi = g.econ.opsIndex(year==null?g.clock.y:year), H = [2, 9, 2, 5]; let daily = 0;
-    for (const s of comp.stations) daily += CFG.ops.stationDaily[s.size];
+    daily += M.stationOpsBase(comp);
     // Base services only: more purchased cars or added express patterns cannot increase this allowance.
     for (const rt of comp.routes) if (!rt.svc) {
       let departures = 0; for (let p = 0; p < 4; p++) departures += CM.Model.serviceFloor(rt, p) * H[p];
@@ -152,6 +153,7 @@
   C.committed = function (g, oldNet) {
     const before = oldNet.community, after = C.state(g.net); if (!after) return;
     if (before) for (const k of ['budget', 'monthly', 'operatingBaseline', 'financeYm', 'started','startupCapitalV','startupCapital']) after[k] = JSON.parse(JSON.stringify(before[k] == null ? null : before[k]));
+    for (const link of C.transfers(g.net)) if (!Object.hasOwn(M.links(oldNet), link.id)) link.built = [g.clock.y, g.clock.m];
     for(const t of g.fleet?.trains||[])if(t.line&&!g.net.lines[t.line]&&after.lineAliases?.[t.line])t.line=C.resolveLine(g.net,t.line);
   };
   C.item = function (ev, kind, label, amount, ref) {
@@ -160,6 +162,39 @@
   };
   C.conflict = function (ev, msg, x, y, meta) { ev.conflicts.push(Object.assign({ n: ev.conflicts.length + 1, type: 'community', kind: 'site', msg, how: '调整设施位置、路径或保障方案后再确认。', x, y,spatial:Number.isFinite(x)&&Number.isFinite(y), fixes: [] },meta)); };
   C.pathLength = function (pts) { let m = 0; for (let i = 1; i < pts.length; i++) m += U.dist(...pts[i - 1], ...pts[i]) * CFG.CELL_M; return m; };
+  C.transfers = function (net) { return net.links ? Object.values(net.links) : (C.state(net)?.transfers || []); };
+  C.migrateLinks = function (net) {
+    const state = C.state(net);
+    if (Array.isArray(state?.transfers)) {
+      for (const link of state.transfers) {
+        if (M.linkBetween(net, link.a, link.b)) continue;
+        if (!net.links) net.links = {};
+        let id = link.id;
+        if (!/^c\d+$/.test(id) || Object.hasOwn(net.links, id)) {
+          do { id = M.newId(net, 'k'); } while (Object.hasOwn(net.links, id));
+        }
+        net.links[id] = { ...link, id, w: link.w === 'wide' ? 'wide' : 'std' };
+      }
+      delete state.transfers;
+      delete state.seq;
+    }
+    for (const link of C.transfers(net)) {
+      if (!link.type) link.type = 'underground';
+      if (!link.pts && net.stations[link.a] && net.stations[link.b]) {
+        link.pts = [link.a, link.b].map(id => [net.stations[id].x, net.stations[id].y]);
+        link.length = C.pathLength(link.pts);
+      }
+    }
+  };
+  C.removeTransfer = function (net, id) {
+    const link = M.links(net)[id];
+    if (!link) return;
+    const state = C.state(net);
+    const key = C.transferPair(link.a, link.b);
+    state.autoTransferExcluded ||= [];
+    if (!state.autoTransferExcluded.includes(key)) state.autoTransferExcluded.push(key);
+    M.removeLink(net, id);
+  };
   // Reference ratios preserve Guangzhou 1990 prices, while local construction rates carry
   // the currency and historical price base. Apply inflation once, after all base-price terms.
   C.transferConstructionCost = function (type, lengthM, year) {
@@ -204,42 +239,48 @@
   // 通道是隧道，不在建筑下新设车站；下穿保护建筑另计加固费用。
   C.passageSpace = (city,pts,type) => C.space(city,pts,type,5,false,true);
   C.newTransfer = function (net, a, b, type, bends, automatic) {
-    if(a===b || !net.stations[a] || !net.stations[b]) return {error:'请选择两座不同车站'};
-    const s=C.state(net); if(!s) return {error:'当前网络没有社区设施状态'};
-    if(s.transfers.some(t=>t.a===a&&t.b===b||t.a===b&&t.b===a))return{error:'两站已有通道'};
+    const check = M.canLink(net, a, b);
+    if (!check.ok) return { error: check.msg };
+    if (!C.state(net)) return { error: '当前网络没有社区设施状态' };
     const pts=[[net.stations[a].x,net.stations[a].y]].concat(bends||[],[[net.stations[b].x,net.stations[b].y]]);
     const length=C.pathLength(pts); if(length>C.MANUAL_TRANSFER_M+.001)return{error:'通道实际水平路径 '+Math.round(length)+' m，超过 '+C.MANUAL_TRANSFER_M+' m'};
-    const t={id:'c'+s.seq++,a,b,type,pts,length};s.transfers.push(t);if(!automatic&&C.syncInterchangeNames)C.syncInterchangeNames(net);return{ok:true,id:t.id};
+    const result = M.addLink(net, a, b, 'std');
+    Object.assign(net.links[result.id], { type, pts, length });
+    if (!automatic && C.syncInterchangeNames) C.syncInterchangeNames(net);
+    return result;
   };
   C.transferPair=(a,b)=>[a,b].sort().join('|');
   C.syncAutoTransfers=function(net,old,city,all){
-    const s=C.state(net);if(!s?.enabled||!(s.autoTransferM>0))return{created:0,skipped:0};
-    const built=new Set((C.state(old)?.transfers||[]).map(t=>t.id));s.transfers=s.transfers.filter(t=>{if(!t.auto||built.has(t.id))return true;const a=net.stations[t.a],b=net.stations[t.b];return a&&b&&U.dist(a.x,a.y,b.x,b.y)*CFG.CELL_M<=Math.min(300,s.autoTransferM)+.001;});
-    const limit=Math.min(300,s.autoTransferM),excluded=new Set(s.autoTransferExcluded||[]),pairs=new Set(s.transfers.map(t=>C.transferPair(t.a,t.b))),items=[];let created=0,skipped=0;
+    const s=C.state(net);if(!s?.enabled)return{created:0,skipped:0};
+    const limit=Math.min(300,s.autoTransferM || 0);
+    const built=new Set(C.transfers(old).map(t=>t.id));
+    for (const t of C.transfers(net)) {
+      if (!t.auto || built.has(t.id)) continue;
+      const a=net.stations[t.a],b=net.stations[t.b];
+      if (!limit || !a || !b || U.dist(a.x,a.y,b.x,b.y)*CFG.CELL_M>limit+.001) M.removeLink(net,t.id);
+    }
+    if (!limit) return {created:0,skipped:0};
+    const excluded=new Set(s.autoTransferExcluded||[]),pairs=new Set(C.transfers(net).map(t=>C.transferPair(t.a,t.b))),items=[];let created=0,skipped=0;
     M.withSegIndex([net,old],()=>{
       for(const st of Object.values(net.stations)){const lines=M.stationLines(net,st.id);if(!lines.length)continue;const o=old.stations[st.id],changed=all||!o||st.x!==o.x||st.y!==o.y||lines.join()!==M.stationLines(old,st.id).join();items.push({st,lines,changed});}
       for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){
         const a=items[i],b=items[j],key=C.transferPair(a.st.id,b.st.id);if(!a.changed&&!b.changed||pairs.has(key)||excluded.has(key)||a.lines.some(l=>b.lines.includes(l)))continue;
         const length=U.dist(a.st.x,a.st.y,b.st.x,b.st.y)*CFG.CELL_M;if(length>limit+.001)continue;
         const type=a.st.type===b.st.type?a.st.type:'underground',pts=[[a.st.x,a.st.y],[b.st.x,b.st.y]],space=C.passageSpace(city,pts,type);
-        if(space.errors.length){skipped++;continue;}const r=C.newTransfer(net,a.st.id,b.st.id,type,[],true);if(r.ok){s.transfers.find(t=>t.id===r.id).auto=true;created++;pairs.add(key);}
+        if(space.errors.length){skipped++;continue;}const r=C.newTransfer(net,a.st.id,b.st.id,type,[],true);if(r.ok){net.links[r.id].auto=true;created++;pairs.add(key);}
       }
     });return{created,skipped};
   };
   C.configureAutoTransfers=function(g,meters){
     if(![0,100,150,200,250,300].includes(meters))return{error:'自动换乘距离应在 100–300 m 之间，或关闭'};
     C.state(g.net).autoTransferM=meters;if(g.draft)C.state(g.draft.net).autoTransferM=meters;C.preferences.autoTransferM=meters;g.touch();
-    if(!meters)return{created:0,skipped:0};let scan;const result=C.preview(g,n=>(scan=C.syncAutoTransfers(n,g.net,g.city,true))),delta=result.net.community.transfers.length-(g.draft?g.draft.net:g.net).community.transfers.length;
-    if(delta)g.edit(n=>C.syncAutoTransfers(n,g.net,g.city,true));return{created:Math.max(0,delta),removed:Math.max(0,-delta),skipped:scan.skipped};
-  };
-  C.transferTime = function (net, t) { const lv={underground:0,surface:1,elevated:2},a=net.stations[t.a],b=net.stations[t.b];if(!a||!b)return Infinity;return C.pathLength(t.pts)/75 + (Math.abs(lv[a.type]-lv[t.type])+Math.abs(lv[b.type]-lv[t.type]))*1.5; };
-  C.decorateAccess = function (model, compiled, acc) {
-    const s=C.state(compiled.net);if(!s||!s.enabled||!s.transfers.length)return acc;
-    const valid=s.transfers.filter(t=>compiled.sIndex.has(t.a)&&compiled.sIndex.has(t.b));
-    const keys=new Set(valid.flatMap(t=>[t.a+'|'+t.b,t.b+'|'+t.a]));
-    acc.transfers=acc.transfers.filter(t=>!keys.has(compiled.stations[t.a].id+'|'+compiled.stations[t.b].id));
-    for(const t of valid){const a=compiled.sIndex.get(t.a),b=compiled.sIndex.get(t.b),minutes=C.transferTime(compiled.net,t);acc.transfers.push({a,b,m:minutes*75,inside:true},{a:b,b:a,m:minutes*75,inside:true});}
-    return acc;
+    let scan;
+    const before = C.transfers(g.draft?.net || g.net);
+    const result = C.preview(g,n=>{scan=C.syncAutoTransfers(n,g.net,g.city,true);});
+    const after = C.transfers(result.net);
+    const removed = before.filter(t=>!after.some(link=>link.id===t.id)).length;
+    if(scan.created || removed)g.edit(n=>C.syncAutoTransfers(n,g.net,g.city,true));
+    return{created:scan.created,removed,skipped:scan.skipped};
   };
   C.resolveLine=function(net,id){const seen=new Set();while(id&&!net.lines[id]&&C.state(net)?.lineAliases?.[id]&&!seen.has(id)){seen.add(id);id=C.state(net).lineAliases[id];}return id;};
   C.reconcileNet=function(net,old){
@@ -249,7 +290,7 @@
   C.evaluateNet = function (draft, old, city, year, ev) {
     const s=C.state(draft);if(!s||!s.enabled)return;
     C.reconcileNet(draft,old);
-    const before=C.state(old)||{transfers:[]},pi=U.priceIndex(year,CFG.cost.inflation,CFG.econBase||1990),paid=new Map(ev.demolitions.map(d=>[d.c,d.frac]));
+    const before=C.transfers(old),pi=U.priceIndex(year,CFG.cost.inflation,CFG.econBase||1990),paid=new Map(ev.demolitions.map(d=>[d.c,d.frac]));
     const geometryCost=function(label,space,ref){
       const kind=draft.stations[ref]?'station':'transfer';
       for(const e of space.issues)C.conflict(ev,label+'：'+e.msg,e.x,e.y,{kind,ref,fixes:[]});
@@ -257,38 +298,69 @@
       if(cost)C.item(ev,'demolition',label+' · 用地与拆迁估算',cost*pi,ref);
     };
     for(const st of Object.values(draft.stations)){
-      const prev=old.stations[st.id],pc=M.platformCars(st),oldCars=prev?M.platformCars(prev):4;
-      if(pc>oldCars){const cost=M.stationCost(st.type,'M',year)*(pc-oldCars)*.065;C.item(ev,'upgrade',st.name+' · 站台 '+oldCars+'→'+pc+' 节',cost,st.id);ev.changes.mod.push(st.name+'站台加长至 '+pc+' 节');
-        for(const lid of M.stationLines(draft,st.id))ev.affectedLines.add(lid);
-        const angle=M.platformDir(draft,st.id,M.stationLines(draft,st.id)[0])||0;
-        const area=C.space(city,C.rect(st.x,st.y,M.platformHalf(st)*2,18,angle),st.type,18,true);if(prev)C.subtractSpace(area,C.space(city,C.rect(prev.x,prev.y,M.platformHalf(prev)*2,18,angle),prev.type,18,true));
-        geometryCost(st.name+'站台',area,st.id);
-      }else if(prev&&pc<oldCars)ev.changes.mod.push(st.name+'站台缩短至 '+pc+' 节（不退款）');
+      const prev=old.stations[st.id];
+      if (prev && prev.platformCars===st.platformCars && JSON.stringify(prev.plats)===JSON.stringify(st.plats)) continue;
+      const rows=M.platformLayout(draft,st), oldRows=prev?M.platformLayout(old,prev):[];
+      for (const p of rows) {
+        if (p.shared && !p.lead) continue;
+        let oldP=oldRows.find(o=>o.lid===p.lid);
+        if (!oldP && prev && p.lid) {
+          const previousLines=new Set(M.lineSegs(draft,p.lid).filter(seg=>seg.a===st.id||seg.b===st.id).map(seg=>old.segments[seg.id]?.line));
+          oldP=oldRows.find(o=>previousLines.has(o.lid));
+        }
+        const oldCars=oldP?.cars ?? (prev ? M.platformCars(prev) : 4);
+        if (p.cars===oldCars) continue;
+        const lines=p.shared?rows.filter(q=>q.shared===p.shared).map(q=>q.lid):[p.lid];
+        const names=lines.map(lid=>draft.lines[lid]?.name).filter(Boolean);
+        const label=st.name+(names.length?' · '+names.join(' / '):'')+' · 站台';
+        for (const lid of lines) if (lid) ev.affectedLines.add(lid);
+        if (p.cars<oldCars) {
+          if(prev)ev.changes.mod.push(label+'缩短至 '+p.cars+' 节（不退款）');
+          continue;
+        }
+        C.item(ev,'upgrade',label+' '+oldCars+'→'+p.cars+' 节',M.stationCost(p.t,'M',year)*(p.cars-oldCars)*.065,st.id);
+        ev.changes.mod.push(label+'加长至 '+p.cars+' 节');
+        const area=C.space(city,p.poly,p.t,18,true);
+        if(prev){
+          const oldPoly=oldP?.poly ?? C.rect(p.x,p.y,M.platformHalf(prev)*2,p.shared?16:18,p.a);
+          C.subtractSpace(area,C.space(city,oldPoly,oldP?.t||p.t,18,true));
+        }
+        geometryCost(label,area,st.id);
+      }
     }
     for(const seg of Object.values(draft.segments)){
-      const a=draft.stations[seg.a],b=draft.stations[seg.b],oa=old.stations[seg.a],ob=old.stations[seg.b],newLength=!oa||!ob||a.x!==oa.x||a.y!==oa.y||b.x!==ob.x||b.y!==ob.y||M.platformHalf(a)!==M.platformHalf(oa)||M.platformHalf(b)!==M.platformHalf(ob);
-      if(!newLength)continue;const geom=M.segGeom(draft,seg,city),avail=geom.lenM-M.platformHalf(a)-M.platformHalf(b),ramp=M.rampNeed(M.platType(a,seg.line),seg.type,M.platType(b,seg.line)),need=ramp.a+ramp.b;
-      if(avail<20)C.conflict(ev,a.name+'—'+b.name+'站台端部净距不足 20 m，请拉开站距或缩短站台',a.x,a.y);
-      else if(need>1&&need>avail)C.conflict(ev,a.name+'—'+b.name+'加长站台后坡道长度不足（需 '+Math.round(need)+' m，剩 '+Math.round(avail)+' m）',a.x,a.y);
+      const {line}=seg,oldLine=old.segments[seg.id]?.line||line;
+      const a=draft.stations[seg.a],b=draft.stations[seg.b],oa=old.stations[seg.a],ob=old.stations[seg.b];
+      const pa=M.platformHalf(a,line),pb=M.platformHalf(b,line);
+      const newLength=!oa||!ob||a.x!==oa.x||a.y!==oa.y||b.x!==ob.x||b.y!==ob.y||pa!==M.platformHalf(oa,oldLine)||pb!==M.platformHalf(ob,oldLine);
+      if(!newLength)continue;
+      const geom=M.segGeom(draft,seg,city),avail=geom.lenM-pa-pb;
+      if(avail<20)C.conflict(ev,a.name+'—'+b.name+'站台端部净距不足 20 m，请拉开站距或缩短站台',a.x,a.y,{kind:'seg',ref:seg.id});
     }
     const changedPlatforms=new Set(Object.values(draft.stations).filter(st=>{const o=old.stations[st.id];return !o||st.x!==o.x||st.y!==o.y||st.type!==o.type||M.platformHalf(st)!==M.platformHalf(o);}).map(st=>st.id));
     if(!C.evaluatePlatforms&&changedPlatforms.size)M.withSegIndex([draft],()=>{
-      const platforms=[];for(const st of Object.values(draft.stations)){const lines=M.stationLines(draft,st.id);for(const lid of lines.length?lines:[null])platforms.push({st,type:lid?M.platType(st,lid):st.type,poly:C.rect(st.x,st.y,M.platformHalf(st)*2,18,lid?M.platformDir(draft,st.id,lid)||0:0)});}
+      const platforms=[];for(const st of Object.values(draft.stations)){const lines=M.stationLines(draft,st.id);for(const lid of lines.length?lines:[null])platforms.push({st,type:lid?M.platType(st,lid):st.type,poly:C.rect(st.x,st.y,M.platformHalf(st,lid)*2,18,lid?M.platformDir(draft,st.id,lid)||0:0)});}
       const reported=new Set();for(let i=0;i<platforms.length;i++)for(let j=i+1;j<platforms.length;j++){const a=platforms[i],b=platforms[j];if(a.st.id===b.st.id||a.type!==b.type||!changedPlatforms.has(a.st.id)&&!changedPlatforms.has(b.st.id)||Math.abs(a.st.x-b.st.x)>1||Math.abs(a.st.y-b.st.y)>1)continue;const key=[a.st.id,b.st.id].sort().join('|');if(!reported.has(key)&&C.polygonsOverlap(a.poly,b.poly)){reported.add(key);C.conflict(ev,a.st.name+'与'+b.st.name+'站台同层重叠，请移动车站、调整方向或使用不同层次',a.st.x,a.st.y);}}
     });
-    for(const t of s.transfers){
+    for(const t of C.transfers(draft)){
       if(!draft.stations[t.a]||!draft.stations[t.b]){C.conflict(ev,'通道连接的车站已不存在',t.pts[0]?.[0],t.pts[0]?.[1],{kind:'transfer',ref:t.id,fixes:[{op:'removeTransfer',id:t.id,label:'移除失效通道'}]});continue;}
       if(t.kind==='vertical')continue;
       t.pts[0]=[draft.stations[t.a].x,draft.stations[t.a].y];t.pts[t.pts.length-1]=[draft.stations[t.b].x,draft.stations[t.b].y];
       const len=C.pathLength(t.pts);t.length=len;if(len>C.MANUAL_TRANSFER_M+.001)C.conflict(ev,'通道实际水平路径 '+Math.round(len)+' m 超过 '+C.MANUAL_TRANSFER_M+' m',...t.pts[0],{kind:'transfer',ref:t.id});
-      const prev=before.transfers.find(x=>x.id===t.id);if(prev&&JSON.stringify(prev)===JSON.stringify(t))continue;
+      const prev=before.find(x=>x.id===t.id);if(prev&&JSON.stringify(prev)===JSON.stringify(t))continue;
+      if (prev && prev.w !== t.w && prev.type === t.type && JSON.stringify(prev.pts) === JSON.stringify(t.pts)) {
+        if (t.w === 'wide') C.item(ev,'upgrade','换乘通道 · 加宽与自动步道',C.transferConstructionCost(t.type,len,year)*(CFG.link.wideK-1),t.id);
+        ev.changes.mod.push('换乘通道 '+draft.stations[t.a].name+'—'+draft.stations[t.b].name+'调整规格');
+        continue;
+      }
       if(!['underground','surface','elevated'].includes(t.type)){C.conflict(ev,'通道建设方式无效',...t.pts[0]);continue;}
-      C.item(ev,'construction','换乘通道 '+Math.round(len)+' m · '+CFG.metro.typeName[t.type],C.transferConstructionCost(t.type,len,year),t.id);
+      const width = t.w==='wide' ? CFG.link.wideK : 1;
+      C.item(ev,'construction','换乘通道 '+Math.round(len)+' m · '+CFG.metro.typeName[t.type],C.transferConstructionCost(t.type,len,year)*width,t.id);
       const space=C.passageSpace(city,t.pts,t.type);geometryCost('换乘通道',space,t.id);
       if(space.protectedM>0)C.item(ev,'construction','换乘通道 · 保护建筑下穿加固',space.protectedM/1000*CFG.cost.protectedPerKm*pi,t.id);
       ev.changes[prev?'mod':'add'].push('换乘通道 '+draft.stations[t.a].name+'—'+draft.stations[t.b].name);
     }
-    for(const t of before.transfers)if(!s.transfers.some(x=>x.id===t.id))ev.changes.del.push('拆除换乘通道（不退款）');
+    for(const t of before)if(!C.transfers(draft).some(x=>x.id===t.id))ev.changes.del.push('拆除换乘通道（不退款）');
     // One fractional demolition per cell, including overlapping base-game works.
     for(const[c,f]of paid){const rows=ev.demolitions.filter(d=>d.c===c),base=rows.reduce((n,d)=>n+d.frac,0);if(f>base){ev.demolitions=ev.demolitions.filter(d=>d.c!==c);ev.demolitions.push({c,frac:f});}}
     ev.changed=ev.changes.add.length+ev.changes.mod.length+ev.changes.del.length>0;

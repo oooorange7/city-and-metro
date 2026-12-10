@@ -5,6 +5,7 @@
   const U = CM.U, CFG = CM.CFG;
   const P = CFG.saves.prefix;
   const IDX = P + 'index';
+  const desktop = window.MetroDesktop;
 
   // ---------------- 存储后端 ----------------
   let db = null, opening = null;
@@ -60,7 +61,11 @@
       });
     });
   }
-  const store = {
+  const store = desktop ? {
+    put: (key, value) => desktop.put(key, value).then(() => 'desktop'),
+    get: key => desktop.get(key),
+    del: key => desktop.remove(key).catch(error => console.warn('无法清理旧存档文件', error.message)),
+  } : {
     put: function (key, str) {
       return idbOp('readwrite', function (st) { return st.put(str, key); }).then(function () { return 'idb'; })
         .catch(function (e) { if (!e.idbUnavailable) throw e; localStorage.setItem(key, str); return 'ls'; });
@@ -85,7 +90,7 @@
   function emptyIndex() { return { games: {}, slots: {} }; }
   function readIndex(strict) {
     try {
-      const s = localStorage.getItem(IDX);
+      const s = desktop ? desktop.index() : localStorage.getItem(IDX);
       if (!s) return emptyIndex();
       const o = JSON.parse(s);
       const object=function(v){return v&&typeof v==='object'&&!Array.isArray(v);};
@@ -93,7 +98,11 @@
       return o;
     } catch (e) { if(strict)throw new Error('存档索引无法读取，已停止改写并保留原数据；请先导出当前进度作为备份。');return emptyIndex(); }
   }
-  function writeIndex(idx) { localStorage.setItem(IDX, JSON.stringify(idx)); }
+  function writeIndex(idx) {
+    const json = JSON.stringify(idx);
+    if (desktop) desktop.writeIndex(json);
+    else localStorage.setItem(IDX, json);
+  }
   function errMsg(e) {
     if (!e) return '未知错误';
     if (e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014) return '浏览器本地存储空间不足（可删除旧存档或导出备份后清理）';
@@ -113,10 +122,26 @@
   function uniqueWriteId() { return U.uid('') + '-' + (++writeSeq).toString(36); }
   // 同一时钟刻度内也按写入顺序排序，确保自动轮换及「最近存档」正确。
   function savedAt(requested) { lastSavedAt = Math.max(Date.now(), requested || 0, lastSavedAt + 1); return lastSavedAt; }
-  Save.init = function () { return openDB(); };
-  Save.backend = function () { return db ? 'IndexedDB' : 'localStorage'; };
+  Save.init = async function () {
+    if (!desktop) return openDB();
+    const files = await desktop.importFiles();
+    const errors = [];
+    for (const file of files) {
+      try {
+        if (file.error) throw Error(file.error);
+        await Save.importText(file.value, file.digest);
+        await desktop.finishImport(file.name, file.digest);
+      } catch (error) { errors.push(file.name + '：' + error.message); }
+    }
+    if (errors.length) throw Error(errors.join('\n'));
+  };
+  Save.backend = function () { return desktop ? '本机文件' : db ? 'IndexedDB' : 'localStorage'; };
   Save.available = function () {
-    try { const k = P + '__t'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; } catch (e) { return false; }
+    try {
+      if (desktop) desktop.index();
+      else { const k = P + '__t'; localStorage.setItem(k, '1'); localStorage.removeItem(k); }
+      return true;
+    } catch (e) { return false; }
   };
   Save.envelope = function (game) {
     const body = JSON.stringify(game.serialize());
@@ -230,7 +255,7 @@
     const meta = readIndex().slots[slotId];
     if (!meta) return Promise.reject(new Error('存档不存在'));
     return store.get(meta.key, meta.store).then(function (text) {
-      if (!text) throw new Error('存档数据丢失（浏览器数据可能已被清理）');
+      if (!text) throw new Error(desktop ? '找不到存档文件，请查看「存档文件夹」中的备份' : '存档数据丢失（浏览器数据可能已被清理）');
       return { meta: meta, text: text };
     });
   }
@@ -274,7 +299,7 @@
       const terrainUpgrade = (p.city.terrainRevision || 1) < (mp.data.terrainRevision || 1);
       const displayUpgrade = (p.city.displayRevision || 1) < (mp.data.displayRevision || 1);
       const rulesUpgrade = (p.rulesRevision || 0) < (CFG.RULES_REVISION || 0);
-      const communityUpgrade = CM.Community && !p.tutorial && !p.net.community;
+      const communityUpgrade = CM.Community && (!p.tutorial && !p.net.community || Array.isArray(p.net.community?.transfers));
       if (tv >= (CFG.TRAFFIC_MODEL || 1) && !rulesUpgrade && !communityUpgrade && !p.__mapMigratedFrom && !terrainUpgrade && !displayUpgrade) {
         if (!CM.TrafficCache) return p;
         return CM.TrafficCache.keyFor(parsed.env.body).then(async function (key) {
@@ -373,11 +398,15 @@
     Save.download(JSON.stringify(env), Save.fileName({ name: game.name, date: [game.clock.y, game.clock.m],communityVersion:CM.Community?.VERSION }));
   };
   // 导入：校验通过后作为新的手动存档保存，不覆盖已有进度。返回 Promise
-  Save.importText = function (text) {
+  Save.importText = function (text, importSource) {
     let r;
     try { r = Save.parseEnvelope(text); } catch (e) { return Promise.reject(e); }
     return queueWrite(function () {
       const idx = readIndex(true);
+      if (desktop && importSource) {
+        const existing = Object.values(idx.slots).find(s => s.importSource === importSource);
+        if (existing) return existing;
+      }
       const p = r.payload;
       delete p.__mapMigratedFrom;   // 导入即为新副本（原文件仍在玩家手中），不再另建升级前备份；迁移结果随副本保存
       if (p.mapUpgrade) p.mapUpgrade.imported = true;
@@ -392,6 +421,7 @@
         let idx2; try { idx2 = readIndex(true); } catch (e) { store.del(key, where); throw e; }
         idx2.games[gameId] = { gameId: gameId, name: name, mode: p.meta.mode, map: p.meta.map || 'gz', createdAt: p.meta.createdAt, updatedAt: env.savedAt };
         idx2.slots[slotId] = { slotId: slotId, key: key, store: where, gameId: gameId, kind: 'manual', label: '导入的存档', date: [p.clock.y, p.clock.m, p.clock.d], savedAt: env.savedAt, size: str.length, mode: p.meta.mode, map: p.meta.map || 'gz', name: name, stations: Object.keys(p.net.stations || {}).length, funds: p.econ.mode === 'free' ? null : p.econ.funds };
+        if (desktop && importSource) idx2.slots[slotId].importSource = importSource;
         try { writeIndex(idx2); } catch (e) { store.del(key, where); throw new Error(errMsg(e)); }
         return { slotId: slotId, gameId: gameId, name: name, map: p.meta.map || 'gz' };
       }, function (e) { throw new Error(errMsg(e)); });

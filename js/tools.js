@@ -3,6 +3,7 @@
 (function (CM) {
   const AX = CM.Accessibility;
   const U = CM.U, CFG = CM.CFG, M = CM.Metro;
+  const PLATFORM_HOLD_MS = 260;
   const sfx = function (n) { if (CM.Sound) CM.Sound.play(n); };
 
   function Tools(R, ui) {
@@ -32,8 +33,9 @@
   };
   // 中断未完成的拖动：恢复拖动前草案，不留下阻塞保存的 liveSnap。
   Tools.prototype.cancelDrag = function () {
-    const g = this.game(), active = !!this.drag || !!(g && g.draft && g.draft.liveSnap);
-    this.drag = null; this.ptr = null; this.boxSel = null;
+    const g = this.game(), active = !!this.drag || !!this.platformDrag || !!(g && g.draft && g.draft.liveSnap);
+    if (this.platformDrag) this.ui.setTooltip(null);
+    this.drag = null; this.platformDrag = null; this.ptr = null; this.boxSel = null;
     if (g && g.draft && g.draft.liveSnap) g.endLive(false);
     return active;
   };
@@ -49,7 +51,7 @@
   };
   Tools.prototype.resetDraftState=function(){
     const p=this.communityPlacement,restore=p&&p.previousTool;this.communityPlacement=null;
-    this.drag=this.ptr=this.boxSel=this.chain=this.hover=this.hint=this.snapPt=this.lastSeg=null;this.bends=[];this.lineChoice='new';this.lineLock=false;
+    this.drag=this.platformDrag=this.ptr=this.boxSel=this.chain=this.hover=this.hint=this.snapPt=this.lastSeg=null;this.bends=[];this.lineChoice='new';this.lineLock=false;
     this._gd=this._pvName=null;this.keys.clear();this.keyMods={};this.ui.setTooltip(null);
     if(restore)this.setTool(restore);
   };
@@ -115,7 +117,13 @@
     if (ext) { this.ui.startDraw(ext.station, ext.line, false); this.ptr.extend = true; return; }
     if (e.button === 0 && (this.tool === 'edit' || this.tool === 'line') && !g.jumping && !e.shiftKey) {
       const h = this.pickHandle(e.clientX, e.clientY);
-      if (h && (this.tool === 'edit' || h.kind === 'bend' || h.kind === 'mid')) { this.drag = h; this.drag.changed = false; g.beginLive(); this.ptr.handle = true; }
+      if (h && (this.tool === 'edit' || h.kind === 'bend' || h.kind === 'mid')) { this.drag = h; this.drag.changed = false; g.beginLive(); this.ptr.handle = true; return; }
+    }
+    if (e.button === 0 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !g.jumping && (this.tool === 'station' || this.tool === 'line')) {
+      const R = this.R, x = e.clientX, y = e.clientY;
+      if (R.pickStation(x, y) || R.pickSegment(x, y) || this.portalPick(x, y, null)) return;
+      const w = this.world(x, y, this.buildH()), snap = this.snapPick(w, false);
+      if (!snap?.st) this.ptr.platformStart = snap?.sp || w;
     }
   };
   Tools.prototype.onMove = function (e) {
@@ -124,7 +132,14 @@
     this.mouse = { x: e.clientX, y: e.clientY };
     if (this.ptr) {
       const dx = e.clientX - this.ptr.x, dy = e.clientY - this.ptr.y;
-      if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) this.ptr.moved = true;
+      if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) {
+        this.ptr.moved = true;
+        if (this.ptr.platformStart && performance.now() - this.ptr.t >= PLATFORM_HOLD_MS) {
+          this.platformDrag = { start: this.ptr.platformStart };
+          this.hover = null; this.hint = null; this.snapPt = null;
+        }
+      }
+      if (this.platformDrag) { this.updatePlatformDrag(e.clientX, e.clientY); return; }
       if (this.drag) { this.dragTo(e.clientX, e.clientY, e.shiftKey); }
       else if (this.ptr.box) { if (this.ptr.moved) { this.boxSel = this.boxHits(this.ptr.sx, this.ptr.sy, e.clientX, e.clientY); this.hover = null; this.ui.setTooltip(null); this.ptr.x = e.clientX; this.ptr.y = e.clientY; return; } }
       else if (this.ptr.extend) { /* 拖动延长手柄：只更新绘线预览 */ }
@@ -138,6 +153,18 @@
   Tools.prototype.onUp = function (e) {
     const g = this.game(); const p = this.ptr; this.ptr = null;
     if (!g || !p) return;
+    if (this.platformDrag) {
+      this.updatePlatformDrag(e.clientX, e.clientY);
+      const { w, cars, axis } = this.platformDrag;
+      this.platformDrag = null; this.ui.setTooltip(null);
+      const opts = { ...this.stationOpts(w), platformCars: cars, axis };
+      if (this.tool === 'line') this.lineClick(w, null, null, false, opts);
+      else {
+        const id = this.placeStation(w, opts);
+        if (id) this.ui.select({ kind: 'station', id });
+      }
+      return;
+    }
     if (this.drag) {
       const ch = this.drag.changed && p.moved; this.drag = null; this.snapPt = null; g.endLive(ch); if (ch) sfx('place');
       if (ch || this.tool !== 'line') return;   // 绘线工具里只是点了一下控制点（没拖动）：照常当作绘线点击
@@ -217,6 +244,27 @@
   // 选址检查（接驳口不受限制）
   Tools.prototype.siteCheck = function (w) { return w.portal ? { ok: true } : M.checkSite(this.game().city, w.x, w.y, this.buildType); };
   Tools.prototype.stationOpts = function (w) { const o = { size: this.stationSize, type: this.buildType, platformCars: this.platformCars }; if (w.portal) o.portal = w.portal; return o; };
+  // 按住的一端作为起点，拖动时预览吸附到 4 / 6 / 8 节的整座站台。
+  Tools.prototype.updatePlatformDrag = function (sx, sy) {
+    const drag = this.platformDrag, a = drag.start, b = this.world(sx, sy, this.buildH());
+    const dx = b.x - a.x, dy = b.y - a.y, meters = Math.hypot(dx, dy) * CFG.CELL_M;
+    const cars = meters < 100 ? 4 : meters < 140 ? 6 : 8;
+    const axis = meters > 0.01 ? Math.atan2(dy, dx) : (drag.axis || 0), half = M.platformHalf({ platformCars: cars }) / CFG.CELL_M;
+    const w = { x: a.x + Math.cos(axis) * half, y: a.y + Math.sin(axis) * half };
+    const check = this.siteCheck(w);
+    Object.assign(drag, { w, cars, axis, half, ok: check.ok });
+    this.ui.setTooltip({ title: cars + ' 节站台 · ' + cars * 20 + ' m', lines: [check.ok ? '松开加入建设草案' : check.msg], bad: !check.ok }, sx, sy);
+  };
+  Tools.prototype.placeStation = function (w, opts) {
+    const chk = this.siteCheck(w), g = this.game();
+    if (!chk.ok) { this.ui.toast('不能在此建站：' + chk.msg, 'bad'); return null; }
+    let id = null;
+    const result = g.edit(net => { id = M.addStation(net, w.x, w.y, opts, g.city); });
+    if (result.error) { this.ui.toast(result.error, 'bad'); return null; }
+    sfx('place');
+    this.R.addFx('ripple', w.x, w.y, { type: this.buildType });
+    return id;
+  };
   Tools.prototype.updateHover = function (sx, sy, mod) {
     const g = this.game(), R = this.R;
     let w = this.world(sx, sy, this.buildH());
@@ -632,13 +680,8 @@
           if (r.station) ui.select({ kind: 'station', id: r.station });
           break;
         }
-        const chk = this.siteCheck(w);
-        if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); break; }
-        let id = null;
-        g.edit((net) => { id = M.addStation(net, w.x, w.y, this.stationOpts(w), g.city); });
-        sfx('place');
-        this.R.addFx('ripple', w.x, w.y, { type: this.buildType });
-        ui.select({ kind: 'station', id: id });
+        const id = this.placeStation(w, this.stationOpts(w));
+        if (id) ui.select({ kind: 'station', id });
         break;
       }
       case 'line': this.lineClick(w, st, seg, mod); break;
@@ -667,9 +710,8 @@
     }
     this.updateHover(sx, sy, mod);
   };
-  Tools.prototype.lineClick = function (w, st, seg, mod) {
+  Tools.prototype.lineClick = function (w, st, seg, mod, opts = this.stationOpts(w)) {
     const g = this.game(), ui = this.ui, self = this;
-    const opts = this.stationOpts(w);
     this.syncDraft();
     // 线路选择框打开时直接在地图上继续点击：按当前（默认）选择继续绘制
     if (ui.linePicker && !mod) ui.closeLinePicker();
@@ -695,12 +737,8 @@
         if (r.station) { this.chain = r.station; this.bends = []; if (!this.lineLock) this.lineChoice = 'new'; ui.renderToolOpts(); }
         return;
       }
-      const chk = this.siteCheck(w);
-      if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
-      let id = null;
-      g.edit(function (net) { id = M.addStation(net, w.x, w.y, opts, g.city); });
-      sfx('place');
-      this.R.addFx('ripple', w.x, w.y, { type: this.buildType });
+      const id = this.placeStation(w, opts);
+      if (!id) return;
       this.chain = id; this.bends = []; this.lineChoice = 'new';
       ui.renderToolOpts();
       return;
@@ -939,6 +977,7 @@
   };
   Tools.prototype.escape = function () {
     const ui = this.ui;
+    if (this.platformDrag || this.ptr?.platformStart) { this.cancelDrag(); return; }
     // 快捷操作的气泡或右键菜单打开时，Esc 只关闭它们
     if (CM.Quick && CM.Quick.busy()) { CM.Quick.close(); return; }
     if (this.tool === 'measure') { if (this.meas.pts.length) this.clearMeasure(); else this.setTool('select'); return; }
@@ -1077,6 +1116,17 @@
     this.tagPrev = this.tagRect; this.tagRect = null;
     const g = this.game(); if (!g) return;
     const net = this.net();
+    if (this.platformDrag) {
+      const { start, axis, half, ok } = this.platformDrag, z = this.buildH();
+      const a = R.P(start.x, start.y, z), b = R.P(start.x + Math.cos(axis) * half * 2, start.y + Math.sin(axis) * half * 2, z);
+      const line = net.lines[this.lineChoice];
+      ctx.save(); ctx.lineCap = 'butt';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.lineWidth = Math.max(8, R.lineWidthPx() * 2) + 4; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.lineWidth -= 4; ctx.strokeStyle = !ok ? AX.color('#d63031') : this.tool === 'line' ? (line ? AX.line(line) : this.nextLineColor()) : '#1e88e5'; ctx.stroke();
+      ctx.restore();
+      return;
+    }
     if (this.tool === 'measure') this.drawMeasure(ctx, R);
     const cur = this.cursor;
     this.drawLockHover(ctx, R, performance.now());
@@ -1224,7 +1274,7 @@
         for (const c of ev.conflicts) {
           const on = hov === c.n, gd = this.guideFor(c);
           if(c.kind==='line'&&R.segPx){ctx.strokeStyle='rgba(214,48,49,'+(on ? 0.6 : 0.25)+')';ctx.lineWidth=R.lineWidthPx()+(on?9:5);R.segPx.forEach((arr,id)=>{if(net.segments[id]?.line===c.ref)R.strokeArr(ctx,arr);});}
-          if(c.kind==='transfer'&&CM.Community?.drawPath){const t=net.community?.transfers.find(t=>t.id===c.ref);if(t)CM.Community.drawPath(ctx,R,t.pts,R.trackH(t.type),'#d83a3a',true);}
+          if(c.kind==='transfer'&&CM.Community?.drawPath){const t=M.links(net)[c.ref];if(t)CM.Community.drawPath(ctx,R,t.pts,R.trackH(t.type),'#d83a3a',true);}
           if (c.kind === 'seg' && R.segPx && R.segPx.get(c.ref)) {
             ctx.strokeStyle = 'rgba(214,48,49,' + (gd && gd.stretch && gd.stretch.length ? (on ? 0.25 : 0.14) : (on ? 0.55 : 0.28 + 0.12 * pulse)) + ')';
             ctx.lineWidth = R.lineWidthPx() + (on ? 12 : 8);

@@ -109,7 +109,7 @@
     if (daily && compiled) {
       const oi = this.opsIndex(year);
       ops += (daily.carKmW != null ? daily.carKmW : daily.carKm) * CFG.ops.carKmCost * oi;   // v2.5：车厢公里按车型的运营成本系数加权
-      for (const s of compiled.stations) ops += CFG.ops.stationDaily[s.size] * oi;
+      ops += CM.Metro.stationOpsBase(compiled) * oi;
     }
     this.income('fare', fareWan);
     this.spend('ops', ops);
@@ -590,6 +590,7 @@
   // 只为能完成的设施发布接驳任务。结果按设施与年份缓存
   const servCache = new Map();
   Tasks.facServable = function (city, f) {
+    if (!Tasks.facilityTaskReady(city, f)) return false;
     if (f.ext) return true;
     const key = city.uid + ':' + f.id + ':' + city.terrainVer + ':' + city.lockVer + ':' + (city.unlockAll ? 1 : 0);
     if (servCache.has(key)) return servCache.get(key);
@@ -796,8 +797,9 @@
       return { ok: ok, value: ok ? 1 : n / (t.anchors.length + 1), text: t.anchors.map(function (a, i) { return (hits[i] ? '✓ ' : '✗ ') + a.name; }).join('；') + (hits.every(Boolean) && !ok ? (t.avoid ? '（目前只能经过' + t.avoid.name + '才连得上）' : '（车站尚未连通）') : '') + (t.avoid && ok ? ' · 不经' + t.avoid.name : '') };
     }
     if (t.type === 'coverage') {
-      const v = acc ? acc.coverage : 0;
-      return { ok: v >= t.target, value: v / t.target, text: '当前覆盖 ' + U.fmtPct(v) + ' / 目标 ' + U.fmtPct(t.target, 0) };
+      const side=t.juris?(CM.Juris?.index(t.juris)??-1):-1;
+      const v=side>=0?Tasks.jurisCoverage(g,side):(acc?acc.coverage:0);
+      return { ok: v >= t.target, value: v / t.target, text: (side>=0?CM.Juris.list()[side].name:'当前')+'覆盖 ' + U.fmtPct(v) + ' / 目标 ' + U.fmtPct(t.target, 0) };
     }
     if (t.type === 'zoneCong' && t.metric==='carShare') {
       const v=model.zoneTraffic(t.zone).carShare,cheap=Tasks.fareCheap(t,g);
@@ -914,7 +916,7 @@
       o.x = q.x; o.y = q.y; o.place = o.at; return o;
     };
     const type0 = h.type === 'budgetConnect' ? 'connect' : h.type, base = Object.assign({ core: true, type: plan.base || type0, kind: plan.baseKind || (type0 === 'coverage' || type0 === 'regionCov' ? 'reach' : 'net') }, JSON.parse(JSON.stringify(plan.baseProps || {})));
-    for (const k of ['target', 'regions', 'areaName', 'line', 'start']) if (h[k] !== undefined && base[k] === undefined) base[k] = h[k];
+    for (const k of ['target', 'regions', 'areaName', 'line', 'start', 'juris']) if (h[k] !== undefined && base[k] === undefined) base[k] = h[k];
     if (plan.avoid) { const q = Tasks.placeOf(plan.avoid[0], own.concat(scAnchors)); if (q) base.avoid = { name: plan.avoid[0], x: q.x, y: q.y, r: plan.avoid[1] }; else console.warn('任务方案找不到地点：' + plan.avoid[0]); }
     if (base.at !== undefined) place(base);
     const parts = [base];
@@ -956,9 +958,44 @@
     delete t.progress; delete t.evaluatedYM;
     return true;
   };
+  Tasks.relaxNewYorkTask = function (t, g) {
+    if (g?.mapId !== 'ny' || ['done', 'failed', 'withdrawn'].includes(t.status)) return false;
+    const key = t.cityId || t.scenario || t.id;
+    let changed = false;
+    const relax = part => {
+      if (part.type === 'direct') { part.type = 'connect'; changed = true; }
+      for (const child of part.parts || []) relax(child);
+    };
+    relax(t);
+    // 上一版的第一条地铁有一项依赖同一条线路的客流条件。
+    if (key === 'ny01' && t.type === 'combo') {
+      const parts = t.parts.filter(part => part.type !== 'lineRiders');
+      changed ||= parts.length !== t.parts.length;
+      t.parts = parts;
+      if (parts.length === 1 && parts[0].type === 'connect') {
+        t.type = 'connect';
+        if (parts[0].anchors) t.anchors = parts[0].anchors;
+        delete t.parts;
+        changed = true;
+      }
+    }
+    const source = (D.histTasks || []).find(task => task.id === key) || (D.scenarios || []).find(task => task.id === key);
+    if (source && (t.title !== source.title || t.desc !== source.desc)) {
+      t.title = source.title;
+      t.desc = source.desc;
+      if (source.tips) t.tips = source.tips.slice();
+      changed = true;
+    }
+    if (changed) {
+      delete t.progress;
+      delete t.evaluatedYM;
+    }
+    return changed;
+  };
   // 地理目标修订只更新进行中的历史任务；保留期限、奖励、运营基准及已结算历史。
   Tasks.refreshDefinition = function (t, g) {
     let relaxed = Tasks.relaxTaipeiTask(t, g);
+    relaxed = Tasks.relaxNewYorkTask(t, g) || relaxed;
     if (Tasks.relaxLondonTask) relaxed = Tasks.relaxLondonTask(t, g) || relaxed;
     if (Tasks.repairTaskBudgets) relaxed = Tasks.repairTaskBudgets(t, g) || relaxed;
     if (g && !['done', 'failed', 'withdrawn'].includes(t.status) && !t.interchangeRevision && Tasks.hasInterchangeGoal(t)) {
@@ -975,9 +1012,9 @@
     return true;
   };
   // 发布（或接受）时记下基准：预算、物价年份、人口岗位、票价
-  Tasks.prepare = function (t, g) {
+  Tasks.prepare = function (t, g, availabilityChecked = false) {
     Tasks.refreshDefinition(t, g);
-    Tasks.alignFacDeadline(t);
+    if (!availabilityChecked) Tasks.alignAvailability(t, g);
     if (t.type !== 'combo') return t;
     const anchors = t.anchors || [], ready = g.model.trafficReady();
     for (const p of t.parts) {
@@ -1250,6 +1287,17 @@
     return out;
   };
   // 指定片区的人口里，步行 15 分钟可达运营车站的比例
+  Tasks.jurisCoverage = function (g, side) {
+    const city=g.city, acc=g.model.net?.acc, owners=CM.Juris?.cells(city);
+    if (!acc || !owners) return 0;
+    let population=0, covered=0;
+    for (let c=0;c<city.N;c++) if (owners[c]===side) {
+      population+=city.pop[c];
+      if (acc.cellWalk[c]<=CFG.walk.maxAccessM) covered+=city.pop[c];
+    }
+    return population>0?covered/population:0;
+  };
+
   Tasks.regionCoverage = function (g, ids) {
     const city = g.city, acc = g.model.net ? g.model.net.acc : null; if (!acc) return 0;
     const ks = new Set(); city.regions.forEach(function (r, k) { if (ids.indexOf(r.id) >= 0) ks.add(k); });
@@ -1329,23 +1377,26 @@
     for (const h of D.histTasks) {
       if (this.issued[h.id]) continue;
       if (ym < U.ymIndex(h.appear[0], h.appear[1])) continue;
-      const deadline = U.ymIndex(...h.deadline), waitKey = 'hw:' + h.id;
+      const waitKey = 'hw:' + h.id, planned = Tasks.withPlan(g, h);
+      const t = Object.assign({ kind: 'hist', status: 'active', issuedAt: [y, m], streak: 0 }, JSON.parse(JSON.stringify(planned)));
+      const windows = Tasks.availabilityWindows(g, t);
+      if (windows.some(w => !Number.isFinite(w.from))) continue;
+      const deadline = Math.max(U.ymIndex(...h.deadline), ...windows.map(w => w.from + w.months));
       if (ym > deadline + (this.issued[waitKey] != null ? 24 : 0)) {
         this.issued[h.id] = 1;
         delete this.issued[waitKey];
         continue;
       }
-      const planned = Tasks.withPlan(g, h);
-      if (!hasSlot() || !Tasks.anchorsOpenBy(g, planned.anchors, ym + 12)) {
+      if (!hasSlot() || windows.some(w => w.from > ym + 12)) {
         this.issued[waitKey] ??= ym;
         continue;
       }
       this.issued[h.id] = 1;
-      const t = Object.assign({ kind: 'hist', status: 'active', issuedAt: [y, m], streak: 0 }, JSON.parse(JSON.stringify(planned)));
+      Tasks.alignAvailability(t, g, windows);
       if (this.issued[waitKey] != null && deadline < ym + 12) t.deadline = ymPair(ym + 12);
       delete this.issued[waitKey];
       t.reward = t.reward * g.econ.costIndex(y);
-      Tasks.prepare(t, g);
+      Tasks.prepare(t, g, true);
       this.active.push(t);
       out.push({ type: 'issued', task: t });
     }
@@ -1356,18 +1407,10 @@
         if (!task) continue;
         const key = 'ev:' + task.id, waiting = 'evw:' + task.id;
         if (this.issued[key]) continue;
-        const age = ym - U.ymIndex(event.y, event.m || 1), months = task.months || 36;
-        if (age < 0) continue;
-        if (age >= months || (age > 2 && this.issued[waiting] == null)) {
-          this.issued[key] = 1;
-          delete this.issued[waiting];
-          continue;
-        }
-        this.issued[waiting] ??= ym;
-        if (!hasSlot() || this.active.some(t => t.fac && t.fac === task.fac)) continue;
+        const eventMonth = U.ymIndex(event.y, event.m || 1), months = task.months || 36;
+        if (ym < eventMonth) continue;
         const planned = CM.Metro.clone(Tasks.withPlan(g, task));
         let missing = false;
-        const anchors = [];
         for (const part of [planned, ...(planned.parts || [])]) {
           if (!part.anchors) continue;
           part.anchors = part.anchors.map(a => {
@@ -1376,9 +1419,20 @@
             return place && { ...place, r: a[1] || 3 };
           });
           if (part.anchors.some(a => !a)) missing = true;
-          else anchors.push(...part.anchors);
         }
-        if (missing || !Tasks.anchorsOpenBy(g, anchors, ym + months)) continue;
+        if (missing) continue;
+        const windows = Tasks.availabilityWindows(g, planned);
+        if (windows.some(w => !Number.isFinite(w.from))) continue;
+        const first = Math.max(eventMonth, this.issued[waiting] || eventMonth, ...windows.map(w => w.from + w.months - months));
+        if (ym < first) { this.issued[waiting] = first; continue; }
+        const age = ym - first;
+        if (age >= months || (age > 2 && this.issued[waiting] == null)) {
+          this.issued[key] = 1;
+          delete this.issued[waiting];
+          continue;
+        }
+        this.issued[waiting] ??= first;
+        if (!hasSlot() || this.active.some(t => t.fac && t.fac === task.fac)) continue;
         if (!(gate ||= Tasks.gate(g)).check(planned).ok) continue;
         const t = Object.assign(planned, {
           id: 'd' + this.seq++, kind: 'dyn', status: 'active', issuedAt: [y, m], streak: 0,
@@ -1410,6 +1464,11 @@
     const transit = g.inTransition ? g.inTransition(ym) : false;
     for (const t of this.active.slice()) {
       if(t.evaluatedYM===ym)continue;
+      if (!Tasks.alignAvailability(t, g)) {
+        Tasks.withdrawUnavailable(this, t, g);
+        out.push({ type: 'withdrawn', task: t });
+        continue;
+      }
       // 单设施或全部设施均退役时撤销；复合任务只免除退役子项，保留其余目标。
       const retired = function (p) {
         if (p.type === 'facShare') { const f = CM.Fac && CM.Fac.byId(p.fac); return !f || p.noFac || (f.close != null && g.year() >= f.close); }
@@ -1420,7 +1479,7 @@
         this.adjusted = (this.adjusted || []).concat([t]).slice(-60);
         out.push({ type: 'withdrawn', task: t }); continue;
       }
-      Tasks.prepare(t,g);   // 发布时交通结果还没好的相对目标，在这里补记基准
+      Tasks.prepare(t,g,true);   // 发布时交通结果还没好的相对目标，在这里补记基准
       const comboTraffic=Tasks.trafficCombo(t);
       if(comboTraffic&&!g.model.trafficReady()){
         if(ym>=U.ymIndex(t.deadline[0],t.deadline[1])){const n=ym+1;t.deadline=[Math.floor(n/12),n%12+1];}
@@ -1632,7 +1691,7 @@
     for (const tp0 of (D.dynTasks || []).concat(CM.Eras ? CM.Eras.goals() : [])) {   // v2.2：历史阶段目标同样作为本城任务，在阶段时间内发布
       const tp = Tasks.withPlan(g, tp0);
       if (this.issued['dyn:' + tp.id] || ym < U.ymIndex(tp.from[0], tp.from[1]) || ym > U.ymIndex(tp.to[0], tp.to[1]) || !free('city:' + tp.id, tp.type)) continue;
-      if (!Tasks.anchorsOpenBy(g, tp.anchors, ym + (tp.months || 0))) continue;   // 地点在截止前开放不了：先不发布，等开放临近时再发
+      if (!Tasks.canOfferBy(g, tp, ym + (tp.months || 0))) continue;
       const c = Object.assign({ coolKey: 'city:' + tp.id, cityId: tp.id }, JSON.parse(JSON.stringify(tp)), { reward: tp.reward * ci });
       delete c.from; delete c.to; delete c.id;
       if (this.evaluate(c, g).ok) continue;
@@ -1716,7 +1775,7 @@
       const s = Tasks.withPlan(g, s0);
       if (this.issued['sc:' + s.id] || ym < U.ymIndex(s.from[0], s.from[1]) || ym > U.ymIndex(s.to[0], s.to[1])) continue;
       if (s.challengeOnly && g.econ.mode !== 'challenge') continue;
-      if (!Tasks.anchorsOpenBy(g, s.anchors, ym + (s.months || 48))) continue;
+      if (!Tasks.canOfferBy(g, s, ym + (s.months || 48))) continue;
       const c = { type: s.type, scenario: s.id, theme: s.theme, title: s.title, desc: s.desc, tips: s.tips || [], months: s.months || 48, reward: (s.rewardMonths || 3) * gm, coolKey: 'opt:sc:' + s.id };
       if (s.type === 'combo') {
         c.parts = s.parts;
@@ -1831,5 +1890,12 @@
   };
 
   Tasks.prototype.serialize = function () { return { active: this.active, done: this.done, failed: this.failed, issued: this.issued, nextDyn: this.nextDyn, seq: this.seq, cool: this.cool || {}, adjusted:this.adjusted||[], offers: this.offers || [], nextOffer: this.nextOffer || 0, lineHist: this.lineHist || {} }; };
-  Tasks.restore = function (s, g) { const t = new Tasks(); Object.assign(t, s); if (g) for (const a of t.active.concat(t.offers || [])) Tasks.refreshDefinition(a, g); return t; };
+  Tasks.restore = function (s, g) {
+    const t = new Tasks(); Object.assign(t, s);
+    if (g) {
+      for (const a of t.active.concat(t.offers || [])) Tasks.refreshDefinition(a, g);
+      Tasks.restoreAvailability(t, g);
+    }
+    return t;
+  };
 })(window.CM);

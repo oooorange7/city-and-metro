@@ -41,5 +41,5 @@
     return page;
   };
   const applyFix=UI.prototype.applyFix;
-  UI.prototype.applyFix=function(fix){if(fix.op==='removeTransfer'){this.g().edit(n=>{n.community.transfers=n.community.transfers.filter(t=>t.id!==fix.id);});return;}return applyFix.call(this,fix);};
+  UI.prototype.applyFix=function(fix){if(fix.op==='removeTransfer'){this.g().edit(n=>{C.removeTransfer(n,fix.id);});return;}return applyFix.call(this,fix);};
 })(window.CM);

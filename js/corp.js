@@ -111,7 +111,7 @@
       let E = 0, n = 0; const seen = new Set();
       for (const r of C.routes) if (r.lineId === x.lid) for (const k of r.stIdx) {
         const s = C.stations[k], tbl = CFG.cost.station[s.type] || CFG.cost.station.underground;
-        if (!seen.has(k)) { seen.add(k); if(CM.Community?.enabled(g)){const cars=CM.Metro.platformCars(s);if(cars<8){E+=CM.Metro.stationCost(s.type,'M',g.clock.y)*(8-cars)*.065;n++;}}else if(['S','M'].includes(s.size)){E += (tbl.L - tbl[s.size]) * ci; n++;} }
+        if (!seen.has(k)) { seen.add(k); if(CM.Community?.enabled(g)){const cars=CM.Metro.platformCars(s,x.lid);if(cars<8){E+=CM.Metro.stationCost(CM.Metro.platType(s,x.lid),'M',g.clock.y)*(8-cars)*.065;n++;}}else if(['S','M'].includes(s.size)){E += (tbl.L - tbl[s.size]) * ci; n++;} }
       }
       if (E <= 0) continue;
       return { line: x.lid, lf: x.lf, cars: x.cars, n: n, est: Math.round(E * 1.1 / 1000) * 1000 };

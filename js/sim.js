@@ -358,22 +358,22 @@
     let net = null, id = 0, heap = null, work = null;
     onmessage = function (e) {
       const m = e.data;
-      if (m.type === 'net') { net = m.net; id = m.id; heap = new Heap(1024); work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), accN: new Float64Array(net.nNodes) }; return; }
+      if (m.type === 'net') { net = m.net; id = m.id; heap = new Heap(1024); work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), load: metroLoadTemp(net.nNodes, net.nE) }; return; }
       if (!net || id !== m.id) { postMessage({ req: m.req, part: m.part, stale: true }); return; }
       const N = net.N, nn = net.nNodes, n = m.s1 - m.s0;
       if (m.type === 'load') {
-        // 客流沿最短路树回溯：只用本段的路径表，结果与路径表一起交还（路径表留给同一输入的下一轮）
-        const out = { load: new Float32Array(net.nE), accN: work.accN, stIn: new Float32Array(N), stOut: new Float32Array(N) };
-        metroLoadBlock(N, nn, net.eFrom, m.D, m.s0, m.pred, m.order, m.nOrd, m.s0, m.s0, m.s1, out);
-        postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, load: out.load, stIn: out.stIn, stOut: out.stOut, pred: m.pred, order: m.order, nOrd: m.nOrd, D: m.D }, [out.load.buffer, out.stIn.buffer, out.stOut.buffer, m.pred.buffer, m.order.buffer, m.nOrd.buffer, m.D.buffer]);
+        // 各段按同一套广义费用分摊客流，并交还供下一轮复用的缓冲区。
+        const out = { load: new Float32Array(net.nE), stIn: new Float32Array(N), stOut: new Float32Array(N) };
+        metroLoadBlock(net,m.cost,m.D,m.s0,m.distances,m.order,m.nOrd,m.s0,m.s0,m.s1,out,work.load,m.theta,m.gap);
+        postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, load: out.load, stIn: out.stIn, stOut: out.stOut, distances: m.distances, order: m.order, nOrd: m.nOrd, D: m.D }, [out.load.buffer, out.stIn.buffer, out.stOut.buffer, m.distances.buffer, m.order.buffer, m.nOrd.buffer, m.D.buffer]);
         return;
       }
       if (m.type !== 'skim') return;
       // 上一轮的路径表还回来继续用：每轮不再重新申请上百 MB 内存
-      const old = m.reuse, fit = old && old.pred.length === n * nn, P16 = nn < 65535 && net.nE < 65535 ? Uint16Array : Int32Array;
-      const store = { gt: new Float32Array(n * N), tm: new Float32Array(n * N), km: new Float32Array(n * N), pred: fit ? old.pred : new P16(n * nn), order: fit ? old.order : new P16(n * nn), nOrd: fit ? old.nOrd : new Int32Array(n) };
+      const old = m.reuse, fit = old && old.distances.length === n * nn, P16 = nn < 65535 ? Uint16Array : Int32Array;
+      const store = { gt: new Float32Array(n * N), tm: new Float32Array(n * N), km: new Float32Array(n * N), distances: fit ? old.distances : new Float32Array(n * nn), order: fit ? old.order : new P16(n * nn), nOrd: fit ? old.nOrd : new Int32Array(n) };
       for (let s = m.s0; s < m.s1; s++) metroTree(net, m.cost, m.tAct, s, work, store, heap, m.tpen, m.s0);
-      postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, store: store }, [store.gt.buffer, store.tm.buffer, store.km.buffer, store.pred.buffer, store.order.buffer, store.nOrd.buffer]);
+      postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, store: store }, [store.gt.buffer, store.tm.buffer, store.km.buffer, store.distances.buffer, store.order.buffer, store.nOrd.buffer]);
     };
   }
   const SkimPool = {
@@ -387,7 +387,7 @@
         if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !URL.createObjectURL) throw new Error('Worker 不可用');
         const H = U.Heap, hp = H.prototype;
         const src = '"use strict";\nconst INF=' + INF + ';\n' + H.toString() + '\nHeap.prototype.clear=' + hp.clear.toString() + ';\nHeap.prototype.push=' + hp.push.toString() + ';\nHeap.prototype.pop=' + hp.pop.toString() + ';\n' +
-          metroTree.toString() + '\n' + metroLoadBlock.toString() + '\n' + skimWorkerMain.toString() + '\nskimWorkerMain();\n';
+          metroTree.toString() + '\n' + metroLoadBlock.toString() + '\n' + metroLoadTemp.toString() + '\n' + skimWorkerMain.toString() + '\nskimWorkerMain();\n';
         url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         this.list = [];
         for (let i = 0; i < this.size(); i++) {
@@ -425,12 +425,12 @@
       this.pump(); return req;
     },
     // 提交客流回溯：路径表交给线程，算完连同各段的区间客流一起交还
-    submitLoad: function (net, parts, D, N) {
+    submitLoad: function (net, parts, D, N, cost, theta, gap) {
       let nid = this.keys.get(net); if (!nid) { nid = ++this.netSeq; this.keys.set(net, nid); }
       const req = { id: ++this.seq, net: net, nid: nid, parts: [], left: 0, done: false, failed: false };
       parts.forEach(function (p, i) {
         req.left++; req.parts.push(null);
-        this.queue.push({ type: 'load', req: req, part: i, s0: p.s0, s1: p.s1, D: D.slice(p.s0 * N, p.s1 * N), pred: p.store.pred, order: p.store.order, nOrd: p.store.nOrd });
+        this.queue.push({ type: 'load', req: req, part: i, s0: p.s0, s1: p.s1, D: D.slice(p.s0 * N, p.s1 * N), cost, theta, gap, distances: p.store.distances, order: p.store.order, nOrd: p.store.nOrd });
       }, this);
       if (!req.left) req.done = true;
       this.pump(); return req;
@@ -442,12 +442,12 @@
         try {
           if (s.netId !== j.req.nid) {
             const n = j.req.net;
-            s.w.postMessage({ type: 'net', id: j.req.nid, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom } });
+            s.w.postMessage({ type: 'net', id: j.req.nid, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, inStart: n.inStart, inEdge: n.inEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom, eType: n.eType } });
             s.netId = j.req.nid;
           }
-          if (j.type === 'load') { s.w.postMessage({ type: 'load', id: j.req.nid, req: j.req.id, part: j.part, s0: j.s0, s1: j.s1, D: j.D, pred: j.pred, order: j.order, nOrd: j.nOrd }, [j.D.buffer, j.pred.buffer, j.order.buffer, j.nOrd.buffer]); j.D = j.pred = j.order = j.nOrd = null; }
+          if (j.type === 'load') { s.w.postMessage({ type: 'load', id: j.req.nid, req: j.req.id, part: j.part, s0: j.s0, s1: j.s1, D: j.D, cost: j.cost, theta: j.theta, gap: j.gap, distances: j.distances, order: j.order, nOrd: j.nOrd }, [j.D.buffer, j.distances.buffer, j.order.buffer, j.nOrd.buffer]); j.D = j.distances = j.order = j.nOrd = null; }
           else {
-            const u = j.reuse, tr = u ? [u.pred.buffer, u.order.buffer, u.nOrd.buffer] : [];
+            const u = j.reuse, tr = u ? [u.distances.buffer, u.order.buffer, u.nOrd.buffer] : [];
             s.w.postMessage({ type: 'skim', id: j.req.nid, req: j.req.id, part: j.part, s0: j.s0, s1: j.s1, cost: j.cost, tAct: j.tAct, tpen: j.tpen, reuse: u }, tr); j.reuse = null;
           }
         } catch (e) { this.fail(String(e && e.message || e)); return; }
@@ -664,22 +664,22 @@
   // r0：store 只存从 r0 开始的若干行（工作线程分段计算时用），主线程为 0
   function metroTree(net, cost, tAct, s, work, store, heap, tpen, r0) {
     const N = net.N, nn = net.nNodes, outStart = net.outStart, outEdge = net.outEdge, eTo = net.eTo, eKm = net.eKm;
-    const gt = store.gt, tm = store.tm, km = store.km, pred = store.pred, order = store.order, nOrd = store.nOrd;
+    const gt = store.gt, tm = store.tm, km = store.km, distances = store.distances, order = store.order, nOrd = store.nOrd;
     const dist = work.dist, dtm = work.dtm, dkm = work.dkm, row = s - (r0 || 0);
     dist.fill(INF);
     heap.clear();
     dist[s] = 0; dtm[s] = 0; dkm[s] = 0;
     const pb = row * nn;
-    pred[pb + s] = -1;
     heap.push(0, s);
     let no = 0;
     while (heap.n) {
       const u = heap.pop(), du = heap.lastKey;
       if (du > dist[u]) continue;
       order[pb + no++] = u;
+      distances[pb + u] = du;
       for (let k = outStart[u]; k < outStart[u + 1]; k++) {
         const e = outEdge[k], v = eTo[e], nd = du + cost[e];
-        if (nd < dist[v]) { dist[v] = nd; dtm[v] = dtm[u] + tAct[e]; dkm[v] = dkm[u] + eKm[e]; pred[pb + v] = e; heap.push(nd, v); }
+        if (nd < dist[v]) { dist[v] = nd; dtm[v] = dtm[u] + tAct[e]; dkm[v] = dkm[u] + eKm[e]; heap.push(nd, v); }
       }
     }
     nOrd[row] = no;
@@ -690,22 +690,88 @@
       gt[ob + t] = dist[t] - tpen; tm[ob + t] = dtm[t]; km[ob + t] = dkm[t];
     }
   }
-  // 车站 s0..s1 出发的客流沿最短路树回溯到各区间。D 的第 0 行对应车站 dBase，路径表的第 0 行对应车站 r0。
-  // 会原样复制到工作线程执行；每段各自累加，再按段的顺序合计（见 iterate），线程多少不影响结果
-  function metroLoadBlock(N, nn, eFrom, D, dBase, pred, order, nOrd, r0, s0, s1, out) {
-    const load = out.load, accN = out.accN, stIn = out.stIn, stOut = out.stOut;
+  // Dial assignment, adapted from the upstream v3.1 web solver. Only edges leading
+  // to later nodes in the shortest-path order are eligible. Walk-only paths carry
+  // no metro demand, including when a slower walking path joins a valid rail path.
+  function metroLoadBlock(G, cost, D, dBase, distances, order, nOrd, r0, s0, s1, out, temp, theta, gap) {
+    const { N, nNodes:nn, outStart, outEdge, inStart, inEdge, eFrom, eTo, eType } = G;
+    const { load, stIn, stOut } = out;
+    const { position, walkWeight, railWeight, arrivalWeight, edgeWeight, exitWeight, walkLoad, railLoad, arrivalLoad } = temp;
     for (let s = s0; s < s1; s++) {
       const row = (s - dBase) * N;
       let any = false;
-      for (let tt = 0; tt < N; tt++) { const v = D[row + tt]; if (v > 0) { accN[tt] += v; stIn[s] += v; stOut[tt] += v; any = true; } }
+      for (let t = 0; t < N; t++) if (D[row+t]>0) { any=true; break; }
       if (!any) continue;
-      const pb = (s - r0) * nn;
-      for (let q = nOrd[s - r0] - 1; q > 0; q--) {
-        const n = order[pb + q], a = accN[n];
-        if (a > 0) { const e = pred[pb + n]; if (e >= 0) { load[e] += a; accN[eFrom[e]] += a; } accN[n] = 0; }
+      const base=(s-r0)*nn, count=nOrd[s-r0];
+      for (let i=0;i<count;i++) position[order[base+i]]=i;
+      walkWeight[s]=1;
+      for (let i=0;i<count;i++) {
+        const u=order[base+i], walk=walkWeight[u], rail=railWeight[u];
+        if (!(walk>0 || rail>0)) continue;
+        for (let k=outStart[u];k<outStart[u+1];k++) {
+          const e=outEdge[k], v=eTo[e];
+          if (position[v]<=i || cost[e]>=1e29) continue;
+          const extra=cost[e]+distances[base+u]-distances[base+v];
+          if (extra>gap) continue;
+          const w=extra>0?Math.exp(-theta*extra):1;
+          edgeWeight[e]=w;
+          if (eType[e]===2) {
+            const incoming=(walk+rail)*w;
+            arrivalWeight[v]+=incoming; railWeight[v]+=incoming;
+          }
+          else { walkWeight[v]+=walk*w; railWeight[v]+=rail*w; }
+        }
       }
-      accN[s] = 0;
+      for (let t=0;t<N;t++) {
+        const passengers=D[row+t];
+        if (!(passengers>0)) continue;
+        let total=0;
+        // The final exit is a sink. A later arriving train can serve it even if
+        // the earliest train already reached the station node in the path order.
+        for (let k=inStart[t];k<inStart[t+1];k++) {
+          const e=inEdge[k], u=eFrom[e];
+          let w=0;
+          if (eType[e]===1 && arrivalWeight[u]>0) {
+            const extra=distances[base+u]+cost[e]-distances[base+t];
+            if (cost[e]<1e29 && extra<=gap) w=arrivalWeight[u]*Math.exp(-theta*Math.max(0,extra));
+          } else if (eType[e]===3) w=railWeight[u]*edgeWeight[e];
+          exitWeight[e]=w; total+=w;
+        }
+        if (!(total>0)) continue;
+        stIn[s]+=passengers; stOut[t]+=passengers;
+        for (let k=inStart[t];k<inStart[t+1];k++) {
+          const e=inEdge[k], u=eFrom[e], assigned=passengers*exitWeight[e]/total;
+          load[e]+=assigned;
+          if (eType[e]===1) arrivalLoad[u]+=assigned;
+          else railLoad[u]+=assigned;
+        }
+      }
+      for (let i=count-1;i>0;i--) {
+        const v=order[base+i];
+        const fromRail=railLoad[v]>0?railLoad[v]/railWeight[v]:0;
+        const fromWalk=walkLoad[v]>0?walkLoad[v]/walkWeight[v]:0;
+        const fromArrival=arrivalLoad[v]>0?arrivalLoad[v]/arrivalWeight[v]:0;
+        if (!(fromRail>0 || fromWalk>0 || fromArrival>0)) continue;
+        for (let k=inStart[v];k<inStart[v+1];k++) {
+          const e=inEdge[k], w=edgeWeight[e];
+          if (!(w>0)) continue;
+          const u=eFrom[e], ride=eType[e]===2, railShare=ride?fromRail+fromArrival:fromRail;
+          const rail=railShare*w*railWeight[u];
+          const walk=(ride?railShare:fromWalk)*w*walkWeight[u];
+          railLoad[u]+=rail; walkLoad[u]+=walk; load[e]+=rail+walk;
+        }
+      }
+      for (let i=0;i<count;i++) {
+        const u=order[base+i];
+        position[u]=-1; walkWeight[u]=railWeight[u]=arrivalWeight[u]=walkLoad[u]=railLoad[u]=arrivalLoad[u]=0;
+        for (let k=outStart[u];k<outStart[u+1];k++) edgeWeight[outEdge[k]]=0;
+      }
     }
+  }
+  function metroLoadTemp(nodes, edges) {
+    return { position:new Int32Array(nodes).fill(-1), walkWeight:new Float64Array(nodes), railWeight:new Float64Array(nodes),
+      arrivalWeight:new Float64Array(nodes), walkLoad:new Float64Array(nodes), railLoad:new Float64Array(nodes),
+      arrivalLoad:new Float64Array(nodes), edgeWeight:new Float64Array(edges), exitWeight:new Float64Array(edges) };
   }
   // 需求表的输出缓冲区：目的地编号与六个目的的往返次数
   function odBuffer(cap) { return { cap: cap, dest: new Int32Array(cap), t: [0, 1, 2, 3, 4, 5].map(function () { return new Float32Array(cap); }) }; }
@@ -1068,10 +1134,15 @@
     if (ED) for (let p = 0; p < 5; p++) rate[p] *= ED.rate[p];
     // 走廊：片区对之间的去向倍数（对称），作用于通勤与购物；没有走廊时为 null，计算与旧版相同
     let corr = null, RN = 0;
-    if (ED && ED.corr.length) {
+    const cross = CM.Juris?.cross(y) ?? 1;
+    if (ED?.corr.length || cross !== 1) {
       const regs = this.city.regions, at = new Map(); regs.forEach(function (r, k) { at.set(r.id, k); });
       RN = regs.length; corr = new Float32Array(RN * RN).fill(1);
-      for (const cr of ED.corr) { if (!at.has(cr.a) || !at.has(cr.b)) continue; const a = at.get(cr.a), b = at.get(cr.b); corr[a * RN + b] = cr.f; corr[b * RN + a] = cr.f; }
+      for (const cr of ED?.corr || []) { if (!at.has(cr.a) || !at.has(cr.b)) continue; const a = at.get(cr.a), b = at.get(cr.b); corr[a * RN + b] = cr.f; corr[b * RN + a] = cr.f; }
+      if (cross !== 1) {
+        const owners=regs.map(CM.Juris.regionOf);
+        for(let a=0;a<RN;a++) for(let b=0;b<RN;b++) if(owners[a]!==owners[b]) corr[a*RN+b]*=cross;
+      }
     }
     const Ls = [L1, L2 * T.decay.sc, L2 * T.decay.sh, L2 * T.decay.md, L2 * T.decay.lz];
     const kmPerCell = CFG.CELL_M / 1000 * 1.2;
@@ -1513,7 +1584,7 @@
     let nNodes = N;
     for (let r = 0; r < R; r++) { platBase[r] = nNodes; nNodes += C.routes[r].stIdx.length; }
     if (CM.Community) CM.Community.decorateAccess(this, C, acc);
-    const E = { from: [], to: [], type: [], route: [], leg: [], dir: [], st: [], km: [], t0: [], wm: [], inside: [] };
+    const E = { from: [], to: [], type: [], route: [], leg: [], dir: [], st: [], km: [], t0: [], wm: [], inside: [], link: [] };
     const push = function (f, t, ty, r, leg, dir, st, km, t0, wm) {
       E.from.push(f); E.to.push(t); E.type.push(ty); E.route.push(r); E.leg.push(leg); E.dir.push(dir); E.st.push(st); E.km.push(km); E.t0.push(t0); E.wm.push(wm);
       return E.from.length - 1;
@@ -1524,7 +1595,7 @@
       const be = new Int32Array(n);
       for (let k = 0; k < n; k++) {
         // 天地换乘车站的非主站台层：上下车各多走一段垂直通道（其余车站为 0，与原模型相同）
-        const lv = (rt.lvPen && rt.lvPen[k] ? mc.levelXferMin : 0) + (C.net.community && C.net.community.enabled ? CM.Metro.platformHalf(C.stations[rt.stIdx[k]]) / CFG.walk.mPerMin + (CM.Metro.platDeck?CM.Metro.platDeck(C.stations[rt.stIdx[k]],rt.lineId)*7/30:0) : 0);
+        const lv = (rt.lvPen && rt.lvPen[k] ? mc.levelXferMin : 0) + (C.net.community && C.net.community.enabled ? CM.Metro.platformHalf(C.stations[rt.stIdx[k]],rt.lineId) / CFG.walk.mPerMin + (CM.Metro.platDeck?CM.Metro.platDeck(C.stations[rt.stIdx[k]],rt.lineId)*7/30:0) : 0);
         be[k] = push(rt.stIdx[k], platBase[r] + k, 0, r, k, 0, rt.stIdx[k], 0, lv, 0);
         push(platBase[r] + k, rt.stIdx[k], 1, r, k, 0, rt.stIdx[k], 0, lv, 0);
       }
@@ -1538,7 +1609,13 @@
       }
       rideEdge.push(re); boardEdge.push(be);
     }
-    for (const tr of acc.transfers) { if(tr.directOnly)continue;const e = push(tr.a, tr.b, 3, -1, -1, 0, tr.b, 0, tr.minutes??tr.m / CFG.walk.mPerMin, tr.m); E.inside[e] = tr.inside ? 1 : 0; }
+    const linkEdges=(C.links||[]).map(()=>[]);
+    for (const tr of acc.transfers) {
+      if(tr.directOnly)continue;
+      const e = push(tr.a, tr.b, 3, -1, -1, 0, tr.b, 0, tr.minutes??tr.m / CFG.walk.mPerMin, tr.m);
+      E.inside[e] = tr.inside ? 1 : 0;
+      if (tr.link!=null) { E.link[e]=tr.link; linkEdges[tr.link].push(e); }
+    }
     const platformLinks=CM.Community?.buildPlatformEdges?CM.Community.buildPlatformEdges(C,platBase,push,E):{extra:C.routes.map(()=>[]),kinds:[]};
     const nE = E.from.length;
     const net = {
@@ -1546,6 +1623,7 @@
       transferBoardEdges:platformLinks.extra,platformEdgeKeys:platformLinks.keys||[],ePlatformKind:Uint8Array.from({length:nE},(_,i)=>platformLinks.kinds[i]||0),
       eFrom: Int32Array.from(E.from), eTo: Int32Array.from(E.to), eType: Uint8Array.from(E.type), eRoute: Int32Array.from(E.route),
       eLeg: Int32Array.from(E.leg), eDir: Uint8Array.from(E.dir), eSt: Int32Array.from(E.st), eKm: Float32Array.from(E.km), eT0: Float32Array.from(E.t0), eWm: Float32Array.from(E.wm), eInside: Uint8Array.from(E.inside),
+      linkEdges, eLink:Int32Array.from({length:nE},(_,e)=>E.link[e]??-1),
       routeKey: C.routes.map(function (r) { return r.lineId + ':' + (r.svc || '') + ':' + r.stIds.join(','); }), isSvc: Uint8Array.from(C.routes, function (r) { return r.svc ? 1 : 0; }),
       boardShare: null,
     };
@@ -1568,13 +1646,15 @@
       net.boardShare = share;
     }
     if(net.boardShare)for(let r=0;r<R;r++)for(const e of net.transferBoardEdges[r]){const normal=boardEdge[r][net.eLeg[e]],share=net.boardShare.get(normal);if(share)net.boardShare.set(e,share);}
-    const deg = new Int32Array(nNodes + 1);
-    for (let e = 0; e < nE; e++) deg[net.eFrom[e]]++;
+    const deg = new Int32Array(nNodes + 1), incoming = new Int32Array(nNodes + 1);
+    for (let e = 0; e < nE; e++) { deg[net.eFrom[e]]++; incoming[net.eTo[e]]++; }
     const os = new Int32Array(nNodes + 1);
-    for (let n = 0; n < nNodes; n++) os[n + 1] = os[n] + deg[n];
-    const oe = new Int32Array(nE), f = new Int32Array(nNodes);
-    for (let e = 0; e < nE; e++) { const a = net.eFrom[e]; oe[os[a] + f[a]++] = e; }
-    net.outStart = os; net.outEdge = oe;
+    const is = new Int32Array(nNodes+1);
+    for (let n = 0; n < nNodes; n++) { os[n + 1] = os[n] + deg[n]; is[n+1]=is[n]+incoming[n]; }
+    const oe = new Int32Array(nE), ie = new Int32Array(nE);
+    deg.fill(0); incoming.fill(0);
+    for (let e = 0; e < nE; e++) { const a = net.eFrom[e], b=net.eTo[e]; oe[os[a] + deg[a]++] = e; ie[is[b]+incoming[b]++]=e; }
+    net.outStart = os; net.outEdge = oe; net.inStart=is; net.inEdge=ie;
     return net;
   };
 
@@ -1691,6 +1771,11 @@
     // 没有任何路线开行的车站这一时段关站，不能进出，也不能借站外换乘穿过
     open.fill(0);
     for (let r = 0; r < net.R; r++) if (Model.boardFreq(P, net, r) > 0) for (const s of net.C.routes[r].stIdx) open[s] = 1;
+    const q = CFG.link.queue;
+    const linkDelay = net.linkEdges?.map((edges,i)=>{
+      const ratio = edges.reduce((sum,e)=>sum+P.load[e],0) / net.C.links[i].cap;
+      return ratio <= 1 ? Math.max(0, (ratio-q.free)*q.at1/(1-q.free)) : Math.min(q.max, q.at1+(ratio-1)*q.slope);
+    }) || [];
     let same=store.valid&&store.skimKey===key&&store.transferPen===prm.tpen;store.valid=false;
     for (let e = 0; e < nE; e++) {
       const before=cost[e],beforeT=tAct[e];cost[e]=0;tAct[e]=0;
@@ -1713,7 +1798,11 @@
         if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = net.eT0[e] * P.crowd[e]; tAct[e] = net.eT0[e]; }
         else cost[e] = INF;
       } else if (ty === 3) {
-        if (open[net.eFrom[e]] && open[net.eTo[e]]) { cost[e] = prm.walkW * net.eT0[e] + (net.eInside?.[e]?0:prm.opn); tAct[e] = net.eT0[e]; }
+        if (open[net.eFrom[e]] && open[net.eTo[e]]) {
+          const delay = linkDelay[net.eLink?.[e]] || 0;
+          cost[e] = prm.walkW * (net.eT0[e] + delay) + (net.eInside?.[e]?0:prm.opn);
+          tAct[e] = net.eT0[e] + delay;
+        }
         else cost[e] = INF;
       }
       if(before!==cost[e]||beforeT!==tAct[e])same=false;
@@ -1733,14 +1822,14 @@
           a.gt = a.tm = a.km = null;   // 已拷入整表，不再占内存
           if ((r.part & 3) === 3) yield;
         }
-        store.parts = req.parts; store.pred = store.order = store.nOrd = null;
+        store.parts = req.parts; store.distances = store.order = store.nOrd = null;
         store.skimKey=key;store.transferPen=prm.tpen;store.valid=true;
         return;
       }
     }
     // 没有工作线程（或线程出错）：在主线程计算，路径表放在这份存储里
     store.parts = null;
-    if (!store.pred) { store.pred = new Int32Array(N * nn); store.order = new Int32Array(N * nn); store.nOrd = new Int32Array(N); }
+    if (!store.distances) { store.distances = new Float32Array(N * nn); store.order = nn < 65535 ? new Uint16Array(N * nn) : new Int32Array(N * nn); store.nOrd = new Int32Array(N); }
     for (let s = 0; s < N; s++) {
       metroTree(net, cost, tAct, s, work, store, this.heap, prm.tpen);
       if ((s & 3) === 3) yield;
@@ -1755,7 +1844,7 @@
       if (st.gt.length !== N * N) { st.gt = new Float32Array(N * N); st.tm = new Float32Array(N * N); st.km = new Float32Array(N * N); st.valid = false; }   // 上次在方式选择线程手里被放弃
       return st;
     }
-    buf.skim = { N: N, nn: nn, gt: new Float32Array(N * N), tm: new Float32Array(N * N), km: new Float32Array(N * N), pred: null, order: null, nOrd: null, parts: null, D: new Float32Array(N * N) };
+    buf.skim = { N: N, nn: nn, gt: new Float32Array(N * N), tm: new Float32Array(N * N), km: new Float32Array(N * N), distances: null, order: null, nOrd: null, parts: null, D: new Float32Array(N * N) };
     return buf.skim;
   };
 
@@ -1849,34 +1938,35 @@
     if (hasMetro) {
       const nn = net.nNodes, nE = net.nE;
       let work = buf.metroLoad;
-      if (!work || work.load.length !== nE || work.accN.length !== nn || work.stIn.length !== N) work = buf.metroLoad = { load: new Float32Array(nE), accN: new Float64Array(nn), stIn: new Float32Array(N), stOut: new Float32Array(N), stBoard: new Float32Array(N), walkIn: new Float32Array(N) };
-      const load = work.load, accN = work.accN, stIn = work.stIn, stOut = work.stOut;
-      load.fill(0); accN.fill(0); stIn.fill(0); stOut.fill(0);
-      // 客流回溯（v2.6）：有线程时在线程上按段计算，主线程只合计；否则按同样的分段在主线程算，结果逐位一致
+      if (!work || work.load.length !== nE || work.temp.position.length !== nn || work.stIn.length !== N) work = buf.metroLoad = { load: new Float32Array(nE), temp: metroLoadTemp(nn,nE), stIn: new Float32Array(N), stOut: new Float32Array(N), stBoard: new Float32Array(N), walkIn: new Float32Array(N) };
+      const load = work.load, stIn = work.stIn, stOut = work.stOut;
+      const theta=CFG.choice.rtTheta||0.3,gap=CFG.choice.rtGap||12;
+      load.fill(0); stIn.fill(0); stOut.fill(0);
+      // 工作线程与主线程按相同的起点分段分摊客流，按固定顺序合计。
       let loaded = false;
       if (store.parts && !this.syncSolve && SkimPool.ready()) {
         const parts = store.parts; store.parts = null; store.valid = false;
-        const req = SkimPool.submitLoad(net, parts, store.D, N);
+        const req = SkimPool.submitLoad(net, parts, store.D, N, store.work.cost, theta, gap);
         while (!req.done && !req.failed) yield WAIT;
         if (!req.failed) {
           for (let b = 0; b < req.parts.length; b++) {
             const r = req.parts[b], pl = r.load, a = r.stIn, c = r.stOut;
             for (let e = 0; e < nE; e++) load[e] += pl[e];
             for (let q = 0; q < N; q++) { stIn[q] += a[q]; stOut[q] += c[q]; }
-            parts[b].store.pred = r.pred; parts[b].store.order = r.order; parts[b].store.nOrd = r.nOrd;
+            parts[b].store.distances = r.distances; parts[b].store.order = r.order; parts[b].store.nOrd = r.nOrd;
           }
           store.parts = parts; store.valid = true;
           loaded = true;
         } else { store.valid = false; yield* this.metroSkim(net, P, p, prm, store); }
       }
       if (!loaded) {
-        if (!store.pred) { store.valid = false; yield* this.metroSkim(net, P, p, prm, store); }
-        if (store.pred) {
-          const k = Math.min(N, SKIM_BLOCKS), out = { load: new Float32Array(nE), accN: accN, stIn: new Float32Array(N), stOut: new Float32Array(N) };
+        if (!store.distances) { store.valid = false; yield* this.metroSkim(net, P, p, prm, store); }
+        if (store.distances) {
+          const k = Math.min(N, SKIM_BLOCKS), out = { load: new Float32Array(nE), stIn: new Float32Array(N), stOut: new Float32Array(N) };
           for (let b = 0; b < k; b++) {
             const s0 = Math.floor(N * b / k), s1 = Math.floor(N * (b + 1) / k); if (s1 <= s0) continue;
             out.load.fill(0); out.stIn.fill(0); out.stOut.fill(0);
-            metroLoadBlock(N, nn, net.eFrom, store.D, 0, store.pred, store.order, store.nOrd, 0, s0, s1, out);
+            metroLoadBlock(net,store.work.cost,store.D,0,store.distances,store.order,store.nOrd,0,s0,s1,out,work.temp,theta,gap);
             for (let e = 0; e < nE; e++) load[e] += out.load[e];
             for (let q = 0; q < N; q++) { stIn[q] += out.stIn[q]; stOut[q] += out.stOut[q]; }
             yield;

@@ -12,8 +12,77 @@
   M.sortIds = function (ids) { return ids.sort(function (a, b) { return M.idNum(a) - M.idNum(b); }); };
   M.typeH = function (type) { return CFG.metro.height[type] || 0; };
   // Hall throughput and platform length are independent. Missing fields retain upstream save semantics.
-  M.platformCars = function (st) { return st && [4, 6, 8].indexOf(st.platformCars) >= 0 ? st.platformCars : ((CFG.metro.carsBySize[st && st.size] || 6)); };
-  M.platformHalf = function (st) { return st && st.platformCars && st.legacyPlatformCars !== st.platformCars ? M.platformCars(st) * 10 : CFG.metro.platformHalfM; };
+  const platformLengths = [4, 6, 8];
+  M.platformCars = function (st, lid) {
+    const cars = st?.plats?.[lid]?.cars ?? st?.platformCars;
+    return platformLengths.includes(cars) ? cars : (CFG.metro.carsBySize[st?.size] || 6);
+  };
+  M.platformHalf = function (st, lid) {
+    if (platformLengths.includes(st?.plats?.[lid]?.cars)) return M.platformCars(st, lid) * 10;
+    return st?.platformCars && st.legacyPlatformCars !== st.platformCars ? M.platformCars(st) * 10 : CFG.metro.platformHalfM;
+  };
+  M.platformRange = function (net, st) {
+    const lengths = M.stationLines(net, st.id).map(lid => M.platformCars(st, lid));
+    if (!lengths.length) lengths.push(M.platformCars(st));
+    return [Math.min(...lengths), Math.max(...lengths)];
+  };
+  M.setPlatformCars = function (net, sid, lid, cars) {
+    const st=net.stations[sid];
+    if (!st || !platformLengths.includes(cars)) return {error:'请选择 4、6 或 8 节站台'};
+    const lines=M.stationLines(net,sid);
+    if (lid && !lines.includes(lid)) return {error:'所选线路未接入本站'};
+    if (!lid || lines.length===1) {
+      st.platformCars=cars;
+      for (const p of Object.values(st.plats||{})) delete p.cars;
+      return {ok:true};
+    }
+    const apply=new Set([lid]);
+    for (const line of apply) {
+      const shared=st.plats?.[line]?.shared;
+      if (shared) for (const other of lines) if (st.plats?.[other]?.shared===shared) apply.add(other);
+      for (const seg of M.lineSegs(net,line)) if(seg.a===sid||seg.b===sid) {
+        for (const other of M.coTrackSegs(net,seg)) apply.add(net.segments[other.id].line);
+      }
+    }
+    for (const line of apply) {
+      const p=(st.plats ||= {})[line] ||= {deck:0};
+      if (cars===M.platformCars(st)) delete p.cars;
+      else p.cars=cars;
+    }
+    return {ok:true};
+  };
+
+  // The upstream link schema also carries the community's optional path and floor.
+  M.links = function (net) { return net.links || {}; };
+  M.linkBetween = function (net, a, b) {
+    return Object.values(M.links(net)).find(link => link.a === a && link.b === b || link.a === b && link.b === a) || null;
+  };
+  M.canLink = function (net, a, b) {
+    const A = net.stations[a], B = net.stations[b];
+    if (!A || !B || a === b) return { ok: false, msg: '请选两座不同的车站' };
+    if (A.v || B.v) return { ok: false, msg: '虚拟节点不能修换乘通道' };
+    if (M.linkBetween(net, a, b)) return { ok: false, msg: '这两座车站之间已有换乘通道' };
+    return { ok: true };
+  };
+  M.addLink = function (net, a, b, w) {
+    const check = M.canLink(net, a, b);
+    if (!check.ok) return { error: check.msg };
+    if (!net.links) net.links = {};
+    let id;
+    do { id = M.newId(net, 'k'); } while (Object.hasOwn(net.links, id));
+    net.links[id] = { id, a, b, w: w === 'wide' ? 'wide' : 'std' };
+    return { ok: true, id };
+  };
+  M.removeLink = function (net, id) {
+    if (!net.links) return;
+    delete net.links[id];
+    if (!Object.keys(net.links).length) delete net.links;
+  };
+  M.linkOpsBase = function (link) { return CFG.ops.stationDaily.S * CFG.link.opsK * (link.w === 'wide' ? CFG.link.wideK : 1); };
+  M.stationOpsBase = function (compiled) {
+    return compiled.stations.reduce((sum, st) => sum + CFG.ops.stationDaily[st.size], 0) +
+      (compiled.links || []).reduce((sum, link) => sum + M.linkOpsBase(link), 0);
+  };
 
   // ---------------- 几何 ----------------
   const geomCache = new Map();
@@ -85,7 +154,7 @@
   M.segControl = function (net, seg) {
     const user = M.userControl(net, seg);
     let len = 0; for (let i = 0; i + 1 < user.length; i++) len += U.dist(user[i][0], user[i][1], user[i + 1][0], user[i + 1][1]);
-    const La = Math.min(M.platformHalf(net.stations[seg.a]) / CFG.CELL_M, len / 4), Lb = Math.min(M.platformHalf(net.stations[seg.b]) / CFG.CELL_M, len / 4);
+    const La = Math.min(M.platformHalf(net.stations[seg.a], seg.line) / CFG.CELL_M, len / 4), Lb = Math.min(M.platformHalf(net.stations[seg.b], seg.line) / CFG.CELL_M, len / 4);
     if (Math.min(La, Lb) < 0.02) return user;
     const A = user[0], B = user[user.length - 1];
     const tA = M.stationTangent(net, seg, seg.a), tB = M.stationTangent(net, seg, seg.b);
@@ -399,7 +468,7 @@
   // 当前站台方向（弧度，0–π）：取本线在本站任一区段的站台切线
   M.platformDir = function (net, sid, lid) {
     for (const id in net.segments) { const s = net.segments[id]; if (s.line === lid && (s.a === sid || s.b === sid)) { const t = M.stationTangent(net, s, sid); let a = Math.atan2(t[1], t[0]) % Math.PI; if (a < 0) a += Math.PI; return a; } }
-    return null;
+    return lid == null ? (net.stations[sid]?.ax ?? null) : null;
   };
   // 车站规模（v2.7）：超大型站在城市进入最后一个历史阶段后解锁，教程地图没有；已有的超大型站一直可选
   M.xlYear = function () { const D = CM.DATA, S = D.stages; return D.fictional || !S || !S.length ? Infinity : S[S.length - 1][0]; };
@@ -683,6 +752,7 @@
     net.stations[id] = { id: id, name: M.suggestName(net, x, y, city), x: x, y: y, size: opts.size || 'M', type: opts.type || 'underground' };
     if(CM.Community?.state(net)?.enabled&&!opts.portal)net.stations[id].autoName=net.stations[id].name;
     if ([4, 6, 8].indexOf(opts.platformCars) >= 0) net.stations[id].platformCars = opts.platformCars;
+    if (Number.isFinite(opts.axis)) net.stations[id].ax = ((opts.axis % Math.PI) + Math.PI) % Math.PI;
     // 地图外设施的接驳口车站（v2.1）：记下所接通的设施，站名取设施名
     if (opts.portal && CM.Fac) {
       const f = CM.Fac.byId(opts.portal);
@@ -706,6 +776,13 @@
     if (!net.stations[a] || !net.stations[b]) return { error: '绘线起点或终点车站已不存在，请重新选择起点' };
     if (a === b) return { error: '起点与终点为同一车站' };
     if (M.findSeg(net, lineId, a, b)) return { error: '该线路已连接这两座车站' };
+    // 新站尚未接轨时保存预设方向，首次接轨后只约束该线路。
+    for (const sid of [a, b]) {
+      const st = net.stations[sid];
+      if (!Number.isFinite(st.ax)) continue;
+      M.setPlatformDir(net, sid, lineId, st.ax);
+      delete st.ax;
+    }
     const id = M.newId(net, 'g');
     net.segments[id] = { id: id, line: lineId, a: a, b: b, pts: (bends || []).map(function (p) { return [p[0], p[1]]; }), type: type || 'underground', base: null };
     const line = net.lines[lineId];
@@ -802,6 +879,7 @@
       if (line && line.root === sid) line.root = null;
     }
     delete net.stations[sid];
+    for (const link of Object.values(M.links(net))) if (link.a === sid || link.b === sid) M.removeLink(net, link.id);
   };
   M.removeStation = function (net, sid) {
     const notes = [];
@@ -950,7 +1028,7 @@
     }
     const pts = B.pts.slice(B.stopPt[i0], B.stopPt[i1] + 1), hs = B.hs.slice(B.stopPt[i0], B.stopPt[i1] + 1), cum = U.cumLen(pts);
     const stIds = stops.map(function (i) { return B.stIds[i]; }), stIdx = stops.map(function (i) { return B.stIdx[i]; });
-    let minCars = 8; for (const s of stIds) minCars = Math.min(minCars, M.platformCars(C.net.stations[s]));
+    let minCars = 8; for (const s of stIds) minCars = Math.min(minCars, M.platformCars(C.net.stations[s], B.lineId));
     let runSec = 0; for (const t of legSec) runSec += t;
     return {
       id: 0, lineId: B.lineId, line: line, color: line.color, label: M.svcLabel(line, sv), loop: loop, branch: false, main: false, svc: sv.id, baseId: B.id, skipped: (loop ? B.stIds.length : plan.ib - plan.ia + 1) - n,
@@ -968,7 +1046,7 @@
       const A = net.stations[s.a], B = net.stations[s.b];
       if (!A || !B) continue;   // 防御：不完整的区段不参与运营
       const g = M.segGeom(net, s, city);
-      C.segs.set(id, { seg: s, g: g, h: M.heightProfile(g, M.platType(A, s.line), s.type, M.platType(B, s.line), M.platformHalf(A), M.platformHalf(B),M.segmentLevels?M.segmentLevels(net,s):null) });
+      C.segs.set(id, { seg: s, g: g, h: M.heightProfile(g, M.platType(A, s.line), s.type, M.platType(B, s.line), M.platformHalf(A, s.line), M.platformHalf(B, s.line),M.segmentLevels?M.segmentLevels(net,s):null) });
     }
     // 共线区段并排显示：同一条轨道上的各线路按线路编号左右错开 shift 个线宽（与区段方向无关）
     const coGroups = new Map();
@@ -1005,7 +1083,7 @@
           legLenM.push(Lm); legSec.push(legTime(Lm, vmax, mc.accel)); legSeg.push(ref); legV.push(vmax);
         }
         const stIdx = rt.st.map(function (s) { return C.sIndex.get(s); });
-        for (const s of rt.st) minCars = Math.min(minCars, M.platformCars(net.stations[s]));
+        for (const s of rt.st) minCars = Math.min(minCars, M.platformCars(net.stations[s], lid));
         const cum = U.cumLen(pts);
         const nStops = rt.st.length;
         let runSec = 0; for (const t of legSec) runSec += t;
@@ -1256,7 +1334,7 @@
           const gr = groups.get(key);
           gr.segs.push({ s: s, g: g });
           // 车站移动或本线站台方向改变、线形模式（平滑 / 穿点）改变，都会改变区段线形
-          const stMoved = function (sid) { const a = draft.stations[sid], b = off.stations[sid]; return !b || a.x !== b.x || a.y !== b.y || M.platDirChanged(off, draft, sid, s.line); };
+          const stMoved = function (sid) { const a = draft.stations[sid], b = off.stations[sid]; return !b || a.x !== b.x || a.y !== b.y || M.platformHalf(a,s.line)!==M.platformHalf(b,o?.line||s.line) || M.platDirChanged(off, draft, sid, s.line); };
           const changed = !o || o.a !== s.a || o.b !== s.b || JSON.stringify(o.pts) !== JSON.stringify(s.pts) || (o.curve || '') !== (s.curve || '') || stMoved(s.a) || stMoved(s.b);
           if (changed) { res.affectedLines.add(s.line); touched.add(id); gr.changed = true; }
           // 只改变所属线路（贯通、拆出支线）：不算线形调整，但仍检查相接处的转角与半径
@@ -1310,7 +1388,7 @@
           let nearK = -1, nd = 0.8;
           for (let k = 0; k < pts.length; k++) { const d = U.dist(pts[k][0], pts[k][1], p[0], p[1]); if (d < nd) { nd = d; nearK = k; } }
           if (nearK >= 0) fixes.splice(1, 0, { label: '删除此处转弯点', op: 'removeBend', seg: id, k: nearK });
-          conflict({ type: 'radius', kind: 'seg', ref: id, x: p[0], y: p[1], msg: lbl + '：转弯半径约 ' + R + ' m，小于最小半径 ' + minR + ' m' + kmhTxt, how: '点「自动调顺」让系统重新找线形；也可以加转弯点（Shift+点击）放缓弯道，或拉开车站距离；「'+A.name+'」两侧约 '+Math.round(M.platformHalf(A))+' m、「'+B.name+'」两侧约 '+Math.round(M.platformHalf(B))+' m 需保持直线。', fixes: fixes });
+          conflict({ type: 'radius', kind: 'seg', ref: id, x: p[0], y: p[1], msg: lbl + '：转弯半径约 ' + R + ' m，小于最小半径 ' + minR + ' m' + kmhTxt, how: '点「自动调顺」让系统重新找线形；也可以加转弯点（Shift+点击）放缓弯道，或拉开车站距离；「'+A.name+'」两侧约 '+Math.round(M.platformHalf(A, s.line))+' m、「'+B.name+'」两侧约 '+Math.round(M.platformHalf(B, s.line))+' m 需保持直线。', fixes: fixes });
         } else if (R < warnR) warn(lbl + '：转弯半径约 ' + R + ' m，列车需限速通过', p[0], p[1], id);
       }
       // 坡道：地下、地面、高架之间转换需要足够长度
@@ -1318,7 +1396,7 @@
         // 两端按本线路在该站的站台层计算（天地换乘车站各线路站台层不同）
         const tA = M.platType(A, s.line), tB = M.platType(B, s.line);
         const need = M.rampNeed(tA, s.type, tB,M.segmentLevels?M.segmentLevels(draft,s):null);
-        const avail = g.lenM - M.platformHalf(A) - M.platformHalf(B);
+        const avail = g.lenM - M.platformHalf(A, s.line) - M.platformHalf(B, s.line);
         const req = need.a + need.b;
         if (req > 1 && req > avail) {
           const mid = U.posAt(g.pts, g.cum, g.lenC / 2, {});
@@ -1570,6 +1648,10 @@
     if (!A || !B || keep === other) return { error: '请选择两条不同的线路' };
     const shared = M.sharedStations(net, keep, other);
     if (!shared.length) return { error: A.name + ' 与 ' + B.name + ' 没有共同车站：先把其中一条线延长到另一条线的车站（通常是终点站），再贯通' };
+    for (const sid of shared) {
+      const st=net.stations[sid];
+      if (st.plats?.[other]?.cars!=null && !st.plats[keep]) st.plats[keep]={deck:0};
+    }
     const notes = [];
     for (const s of M.lineSegs(net, other)) {
       if (M.findSeg(net, keep, s.a, s.b)) { notes.push(net.stations[s.a].name + '—' + net.stations[s.b].name + ' 两线各有一段轨道，合并后保留 ' + A.name + ' 的轨道，' + B.name + ' 的这段轨道拆除'); delete net.segments[s.id]; }
@@ -1730,7 +1812,7 @@
     const A = net.stations[s.a], B = net.stations[s.b];
     if (k < 0) {
       const nearSt = U.dist(tp[0], tp[1], A.x, A.y) < U.dist(tp[0], tp[1], B.x, B.y) ? A : B;
-      out.text = '弯道紧挨「' + nearSt.name + '」的站台端：车站两侧约 ' + Math.round(M.platformHalf(nearSt)) + ' m 必须是直线，可以在区间中部 Shift+点击加一个转弯点，让线路先直行出站再转弯，或拉开两站距离。';
+      out.text = '弯道紧挨「' + nearSt.name + '」的站台端：车站两侧约 ' + Math.round(M.platformHalf(nearSt, s.line)) + ' m 必须是直线，可以在区间中部 Shift+点击加一个转弯点，让线路先直行出站再转弯，或拉开两站距离。';
       return out;
     }
     // 试算：把第 k 个转弯点分别朝弯道内侧（相邻控制点连线的中点）与外侧移动，找最小的满足距离

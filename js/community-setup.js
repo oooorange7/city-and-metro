@@ -95,7 +95,7 @@ const UI=CM.UI,U=CM.U,h=U.h,ic=CM.icon,snd=k=>CM.Sound&&CM.Sound.play(k);
       }
       box.appendChild(h('div',{class:'setup-grph'},'建设与沙盒'));
       const auto=(st.autoTransferM??CM.Community.preferences.autoTransferM)>0,autoSwitch=h('button',{class:'switch'+(auto?' on':''),role:'switch','aria-label':'自动换乘通道','aria-checked':String(auto),onclick:()=>{if(auto){st.autoTransferLast=st.autoTransferM??CM.Community.preferences.autoTransferM;st.autoTransferM=0;}else st.autoTransferM=st.autoTransferLast||CM.Community.preferences.autoTransferM||250;drawAll();}},h('i'));
-      box.append(h('div',{class:'setup-sys'},h('div',{class:'tx'},h('b',null,'自动换乘通道'),h('small',null,'在选定距离内自动提出建设草案；手动通道最长 500 米。')),autoSwitch));
+      box.append(h('div',{class:'setup-sys'},h('div',{class:'tx'},h('b',null,'自动换乘通道'),h('small',null,'在选定距离内自动提出建设草案；手动通道最长 '+CM.Community.MANUAL_TRANSFER_M+' 米。')),autoSwitch));
       const distance=h('div',{class:'seg-ctl setup-transfer-distance',role:'group','aria-label':'开局自动换乘距离'});
       for(const m of [100,150,200,250,300])distance.append(h('button',{class:st.autoTransferM===m||st.autoTransferM==null&&CM.Community.preferences.autoTransferM===m?'on':'','aria-pressed':String((st.autoTransferM??CM.Community.preferences.autoTransferM)===m),disabled:!auto,'data-distance':m,onclick:()=>{st.autoTransferM=m;drawAll();}},m+' 米'));
       box.append(distance);

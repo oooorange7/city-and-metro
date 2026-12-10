@@ -83,9 +83,9 @@
     if (!moved && !bought) {
       const C = g.compiled, rts = C.routes.filter(function (r) { return r.lineId === lid && !r.svc; }), min = rts.reduce(function (a, r) { return Math.min(a, r.cars); }, 8);
       if (min < 8) {
-        const ids = []; for (const r of rts) if (r.cars === min) for (const sid of r.stIds) { const s = g.net.stations[sid]; if (s && M.platformCars(s) === min && ids.indexOf(sid) < 0) ids.push(sid); }
-        for (const sid of ids) cost += M.stationCost(g.net.stations[sid].type,'M',y)*2*.065;
-        steps.push({ type: 'platform', ids: ids }); parts.push('加长 ' + ids.length + ' 座站台（站厅保持）');
+        const ids = []; for (const r of rts) if (r.cars === min) for (const sid of r.stIds) { const s = g.net.stations[sid]; if (s && M.platformCars(s,lid) === min && ids.indexOf(sid) < 0) ids.push(sid); }
+        for (const sid of ids) cost += M.stationCost(M.platType(g.net.stations[sid],lid),'M',y)*2*.065;
+        steps.push({ type: 'platform', ids: ids, line: lid }); parts.push('加长 ' + ids.length + ' 座站台（站厅保持）');
       }
     }
     if (!steps.length) return { ok: false, text: '发车频率与编组都到上限：需要分流，例如修平行线路或加开交路' };
@@ -100,14 +100,14 @@
     if(CM.Community.enabled(g)){
       const actions=plan.steps.filter(s=>s.type==='buy'||s.type==='move').map(s=>({use:s.ids||[],n:s.n||0,svc:s.svc,model:s.model,cars:s.cars}));
       if(actions.length){const r=CM.Community.applyFleetAdvice(g,x.id,actions);if(r.error)return r;}
-      const works=plan.steps.filter(s=>s.type==='upgrade'||s.type==='platform');if(works.length){const r=g.edit(n=>{for(const w of works)for(const id of w.ids){const s=n.stations[id];if(!s)return{error:'部分车站已不存在'};if(w.type==='platform')s.platformCars=Math.min(8,M.platformCars(s)+2);else if(sizeNext[s.size])s.size=sizeNext[s.size];}});if(r.error)return r;drafted=true;}
+      const works=plan.steps.filter(s=>s.type==='upgrade'||s.type==='platform');if(works.length){const r=g.edit(n=>{for(const w of works)for(const id of w.ids){const s=n.stations[id];if(!s)return{error:'部分车站已不存在'};if(w.type==='platform')M.setPlatformCars(n,id,w.line,Math.min(8,M.platformCars(s,w.line)+2));else if(sizeNext[s.size])s.size=sizeNext[s.size];}});if(r.error)return r;drafted=true;}
       for(const s of plan.steps)if(s.type==='auto')F.setMode(g,s.line,'auto');
     }else for (const st of plan.steps) {
       if (st.type === 'auto') F.setMode(g, st.line, 'auto');
       else if (st.type === 'move') F.move(g, st.ids, st.line, st.svc);
       else if (st.type === 'buy') { const r = F.buy(g, st.line, st.svc, st.model, st.cars, st.n); if (r.error) return r; }
       else if (st.type === 'upgrade' || st.type === 'platform') {
-        const had = !!g.draft, r = g.edit(function (n) { for (const id of st.ids) { const s = n.stations[id]; if (s) { if(st.type==='platform') s.platformCars=Math.min(8,M.platformCars(s)+2); else if(sizeNext[s.size]) s.size=sizeNext[s.size]; } } });
+        const had = !!g.draft, r = g.edit(function (n) { for (const id of st.ids) { const s = n.stations[id]; if (s) { if(st.type==='platform') M.setPlatformCars(n,id,st.line,Math.min(8,M.platformCars(s,st.line)+2)); else if(sizeNext[s.size]) s.size=sizeNext[s.size]; } } });
         if (r.error) return r;
         if (had) drafted = true;
         else { const c = g.canConfirm(); if (c.ok) g.confirmDraft(); else drafted = true; }
@@ -344,7 +344,7 @@
   const stationArt = function (s, ls, over) {
     over = over || {};
     const dc = Object.assign({}, s.decor, over), line = ls[0] ? AX.line(ls[0]) : '#2b649c', band = dc.color || line, style = ART_LOOK[dc.style] ? dc.style : 'modern', K = ART_LOOK[style], tod = over.tod != null ? over.tod : (s.tod || 0);
-    const cars = M.platformCars(s), under = s.type === 'underground', elev = s.type === 'elevated', W = 420, H = 170, g = under ? 86 : 152, plat = under ? 154 : (elev ? 104 : 148), carW = 32, full = 8 * carW + 20, x0 = (W - full) / 2, w = cars * carW + 20;
+    const cars = ls.length ? Math.max(...ls.map(l=>M.platformCars(s,l.id))) : M.platformCars(s), under = s.type === 'underground', elev = s.type === 'elevated', W = 420, H = 170, g = under ? 86 : 152, plat = under ? 154 : (elev ? 104 : 148), carW = 32, full = 8 * carW + 20, x0 = (W - full) / 2, w = cars * carW + 20;
     const R = function (x, y, rw, rh, fill, rx) { return '<rect x="' + x + '" y="' + y + '" width="' + rw + '" height="' + rh + '" fill="' + fill + '"' + (rx ? ' rx="' + rx + '"' : '') + '/>'; };
     let o = '<svg class="st-art" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(s.name) + '">';
     if (under) o += '<rect class="st-soil" x="0" y="' + g + '" width="' + W + '" height="' + (H - g) + '"/>';
@@ -881,10 +881,10 @@
       const kpis = live ? h('div', { class: 'mc-kpis' },
         kpi('日进站', U.fmtPeople(sd.inn[k])), kpi('日出站', U.fmtPeople(sd.out[k])), kpi('日换乘', U.fmtPeople(sd.xfer[k])),
         kpi('站厅高峰负荷', U.fmtPct(load, 0), U.fmtInt(peak) + ' / ' + U.fmtInt(cap) + ' 人次/时', loadCls(load)),
-        kpi('站厅规模', CFG.metro.sizeName[s.size], '站台最长 ' + M.platformCars(s) + ' 节'),
+        kpi('站厅规模', CFG.metro.sizeName[s.size], '站台最长 ' + M.platformRange(g.net,s)[1] + ' 节'),
         I ? kpi('商业开发', I.lv ? '第 ' + I.lv + ' 级' : '未开发', I.lv ? '每月净 ' + U.fmtMoney(I.net(I.lv)) : '') : null) : null;
       const bar2 = tabBar('station', [['info', '拥挤诊断'], ['build', '规模与站台'], ['tod', '商业开发'], ['decor', '车站装修']], official, 'build'), tab = st.tab.station, refresh = function () { draw(); };
-      const artCap = CFG.metro.sizeName[s.size] + '站厅 · ' + kind + ' · 站台 ' + M.platformCars(s) + ' 节' + (s.tod ? ' · 商业第 ' + s.tod + ' 级' : '');
+      const artCap = CFG.metro.sizeName[s.size] + '站厅 · ' + kind + ' · 站台 ' + [...new Set(M.platformRange(g.net,s))].join('–') + ' 节' + (s.tod ? ' · 商业第 ' + s.tod + ' 级' : '');
       const preview = h('div', { class: 'mc-cols' },
         h('section', { class: 'mc-card' }, cardHead('位置预览', '圆圈为步行可达范围'), mapEl({ fit: [s.x - 10, s.y - 7, s.x + 10, s.y + 7], minW: 24, station: sid, onClick: official ? then(function () { A.locate(g, self, { kind: 'station', id: sid }); }) : null })),
         h('section', { class: 'mc-card' }, cardHead('车站示意', artCap), h('div', { class: 'st-artbox', html: stationArt(s, ls) })));

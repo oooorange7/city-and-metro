@@ -12,12 +12,18 @@ for(const [id,m]of Object.entries(C.MAPS)){
  for(const from of starts){
   const applicable=steps.filter(s=>s.from>=(['hz','wh'].includes(id)&&from===2?3:from)),e=applicable[0];
   const dx=applicable.reduce((v,s)=>v+s.dx,0),dy=applicable.reduce((v,s)=>v+s.dy,0),n=e.oldW*e.oldH;
+  const oldZone=e.oldZone||e.zone||m.cfg.ZONE,newZone=m.cfg.ZONE;
+  const zoneAt=(x,y)=>Math.floor(y/newZone)*(m.cfg.W/newZone)+Math.floor(x/newZone);
+  const z=zoneAt(oldZone*1.5+dx,oldZone*.5+dy);
   const old=new Float32Array(n);for(let k=0;k<n;k++)old[k]=k+.25;
   const payload={meta:{map:id,mapVersion:from},clock:{y:m.cfg.START.y,m:2,d:3},city:Object.fromEntries(keys.map(k=>[k,C.U.packTyped(old,'f32')])),net:{stations:{s1:{x:2.5,y:3.5,site:[2.5,3.5],name:'Custom name',angle:30}},segments:{g1:{pts:[[4.5,5.5],[6.5,7.5]],line:'l1',a:'s1',b:'s2'}}},econ:{funds:123456,debt:600},tasks:{active:[{anchors:[{name:'Anchor',x:8,y:9}],zone:1,coolKey:'cong:1'}],done:[],failed:[],cool:{'cov:1':20}},macro:{rec:[]}};
   payload.netGone={stations:{old:{x:1.5,y:2.5,built:[1980,1],gone:[1990,2]}},segments:{gone:{pts:[[3.5,4.5]],built:[1980,1],gone:[1990,2],lh:[[1985,3,'l0']]}},lines:{l0:{id:'l0',name:'Retired'}}};
+  payload.net.links={k1:{id:'k1',a:'s1',b:'s2',w:'wide',pts:[[2,4],[6,8]],anchor:[4,6]}};
   payload.net.community={v:2,transfers:[{pts:[[1,2],[3,4]],anchor:[2,3]}],services:[{x:4,y:5,z:1}]};payload.net.stations.s1.feeder={bus:{target:[5,6]}};
+  if(id==='bj')payload.net.stations.s1.portal='bj_pkx';
   const body=JSON.stringify(payload),raw=JSON.stringify({format:C.CFG.SAVE_FORMAT,version:2,body,checksum:C.U.fnv(body)}),p=C.Save.parseEnvelope(raw).payload;
-  assert.deepEqual(Array.from(p.net.community.transfers[0].pts[0]),[1+dx,2+dy]);assert.deepEqual(Array.from(p.net.stations.s1.feeder.bus.target),[5+dx,6+dy]);assert.equal(p.net.community.services[0].x,4+dx);assert.equal(p.net.community.services[0].z,1+dx/4+dy/4*(m.cfg.W/4));
+  assert.deepEqual(Array.from(p.net.links.k1.pts[1]),[6+dx,8+dy]);assert.deepEqual(Array.from(p.net.links.k1.anchor),[4+dx,6+dy]);assert.equal(p.net.links.k1.w,'wide');
+  assert.deepEqual(Array.from(p.net.community.transfers[0].pts[0]),[1+dx,2+dy]);assert.deepEqual(Array.from(p.net.stations.s1.feeder.bus.target),[5+dx,6+dy]);assert.equal(p.net.community.services[0].x,4+dx);assert.equal(p.net.community.services[0].z,oldZone===newZone?z:zoneAt(4+dx,5+dy));
   assert.equal(p.netGone.stations.old.x,1.5+dx);assert.equal(p.netGone.stations.old.y,2.5+dy);
   assert.deepEqual(Array.from(p.netGone.segments.gone.pts[0]),[3.5+dx,4.5+dy]);assert.equal(JSON.stringify(p.netGone.segments.gone.lh),'[[1985,3,"l0"]]');
   assert.equal(p.meta.mapVersion,m.mapVersion);assert.equal(p.city.pop.n,m.cfg.W*m.cfg.H);assert.equal(JSON.stringify(payload),body,'Parsing must not alter original input');
@@ -29,8 +35,9 @@ for(const [id,m]of Object.entries(C.MAPS)){
   assert.equal(newCells,m.cfg.W*m.cfg.H-n);assert.equal(p.net.stations.s1.x,2.5+dx);assert.equal(p.net.stations.s1.y,3.5+dy);
   assert.deepEqual(Array.from(p.net.stations.s1.site),[2.5+dx,3.5+dy],'Paid site must move with its station');
   assert.equal(p.net.stations.s1.name,'Custom name');assert.equal(p.net.stations.s1.angle,30);
+  if(id==='bj')assert.equal(p.net.stations.s1.portal,undefined,'The old Daxing portal station remains a regular station');
   assert.deepEqual(Array.from(p.net.segments.g1.pts[0]),[4.5+dx,5.5+dy]);
-  const z=1+dx/4+dy/4*(m.cfg.W/4);assert.equal(p.tasks.active[0].zone,z);assert.equal(p.tasks.active[0].coolKey,'cong:'+z);assert.equal(p.tasks.cool['cov:'+z],20);
+  assert.equal(p.tasks.active[0].zone,z);assert.equal(p.tasks.active[0].coolKey,'cong:'+z);assert.equal(p.tasks.cool['cov:'+z],20);
   assert.equal(p.tasks.active[0].anchors[0].x,8+dx);assert.equal(p.tasks.active[0].anchors[0].y,9+dy);
   assert.equal(JSON.stringify(p.econ),JSON.stringify(payload.econ));assert.equal(p.mapUpgrade.displayOnly||false,false);assert.equal(p.city.regionIds.length,e.oldRegionIds.length);
   assert.deepEqual(Array.from(p.macro.areaRebase.oldBox),[dx,dy,e.oldW,e.oldH]);

@@ -1,0 +1,7 @@
+{
+  "name": "metro-game",
+  "productName": "Metro Game",
+  "version": "0.10.0",
+  "private": true,
+  "main": "main.cjs"
+}

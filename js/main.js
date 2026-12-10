@@ -373,7 +373,20 @@
   requestAnimationFrame(frame);
   // 先显示开始界面，再在下一帧之后生成背景城市，地图淡入（打开不卡顿）
   canvas.classList.add('map-intro');
-  CM.Save.init().then(function () { ui.showStart(); }, function () { ui.showStart(); });
+  if (window.MetroDesktop) window.MetroDesktop.onClose(async function () {
+    try {
+      if (!loading && CM.game && !ui.isSaved()) {
+        CM.game.setSpeed(0);
+        const result = await ui.doAutosave(true);
+        if (!result?.ok) throw Error(result?.error || '保存失败');
+      }
+      window.MetroDesktop.completeClose(true);
+    } catch (error) { window.MetroDesktop.completeClose(false, error.message); }
+  });
+  CM.Save.init().then(function () { ui.showStart(); }, function (error) {
+    ui.showStart();
+    if (window.MetroDesktop) ui.toast('部分存档未能导入：' + error.message, 'warn');
+  });
   setTimeout(function () {
     if (loading) return;   // 当前配置已属于载入中的城市，不能用它生成广州菜单背景
     if (!preview) { try { preview = makePreview(); } catch (e) { console.error(e); } }

@@ -51,7 +51,6 @@
       'sy-sc2': { parts: [riders(8000)] },
     },
     ny: {
-      ny01: { base: 'direct', parts: [riders(10000)] },
       ny05: { parts: [fac('ny_hoboken', 0.1)] },
       ny08: { parts: [netLoad(1.2)] },
       ny12: { parts: [fac('ny_jfk', 0.08)] },

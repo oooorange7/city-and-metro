@@ -10,6 +10,19 @@
     popCurve: [[1990, 4.1e6], [1995, 5.0e6], [2000, 6.9e6], [2005, 8.4e6], [2010, 10.3e6], [2015, 12.0e6], [2020, 14.0e6], [2030, 15.4e6], [2045, 16.3e6], [2070, 16.9e6], [2300, 17.3e6]],
     jobsRatio: [[1990, 0.5], [2000, 0.55], [2010, 0.59], [2020, 0.62], [2030, 0.63]],
   });
+  const jurisCurves = function (list) {
+    const ys = new Set(); for (const x of list) for (const p of x.pop.concat(x.jobs)) ys.add(p[0]);
+    const years = Array.from(ys).sort(function (a, b) { return a - b; }), popYears = Array.from(new Set([].concat.apply([], list.map(function (x) { return x.pop.map(function (p) { return p[0]; }); })))).sort(function (a, b) { return a - b; });
+    const pop = popYears.map(function (y) { let s = 0; for (const x of list) s += U.interp(x.pop, y); return [y, Math.round(s / 1e4) * 1e4]; });
+    const jobs = years.map(function (y) { let s = 0, j = 0; for (const x of list) { const p = U.interp(x.pop, y); s += p; j += p * U.interp(x.jobs, y); } return [y, +(j / s).toFixed(3)]; });
+    return { pop: pop, jobs: jobs };
+  };
+  const GF = jurisCurves(CM.GF_DATA.data.juris.list);
+  // 交通小区 6 格（1.5 km）：开车的出行按小区间的道路计时，小区越大，从住处到小区路网接入点的那一段少算得越多（格到小区中心平均多约 190 m，两端约 1.5 分钟），
+  // 停车与取车附加分钟由 4 提高到 6。校准（实测，2015 年同一套三条线）：1 km 小区的原广州图约 75 万人次/日，本图约 76 万
+  const GF_CFG = Object.assign({}, GZ_CFG, { W: 330, H: 318, ZONE: 6, macro: CM.GF_DATA.macro, choice: Object.assign({}, GZ_CFG.choice, { carAccess: 6 }),
+    growth: Object.assign({}, GZ_CFG.growth, { popCurve: GF.pop, jobsRatio: GF.jobs }),
+    economy: Object.assign({}, GZ_CFG.economy, { startFunds: 460000, grantBase: [[1990, 23000], [2000, 47000], [2010, 102000], [2020, 162000], [2050, 265000]], debtLimit: -310000 }) });
   // 出行选择参数按「发展阶段对应年份」平移并按本城货币缩放：devOffset 为广州曲线年份减本城年份，money 为本城货币相对广州曲线的倍数
   const shift = function (curve, off, k) { return curve.map(function (p) { return [p[0] - off, p[1] * (k || 1)]; }); };
   CM.deriveChoice = function (off, money) {
@@ -42,6 +55,24 @@
       geo: CM.GEO, data: Object.assign({}, CM.DATA),
       cfg: GZ_CFG,
       cam: { cx: 30, cy: 137, zoom: 18 },   // v2.9 地图向北扩大 80 格，镜头仍对准老城
+    },
+    gf: {
+      id: 'gf', name: '广州—佛山', title: '广州—佛山 · 1990', sub: '真实地理 · 1990 年起 · 人民币 · 一图两城',
+      desc: '从 1990 年尚无地铁的广州和佛山开始：两座城市在同一张地图上、共用一个资金账户，地铁不设市界。珠江与东平水道等河网、道路与桥梁、街道边界和地标都来自真实地理，两城的片区按历史年份逐步开放，并有参考广州地铁与佛山发展的历史任务。',
+      facts: [['范围', '82.5 km × 79.5 km'], ['起始', '1990 年'], ['人口', '约 720 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
+      modes: ['challenge', 'free'], kind: 'real', mapVersion: 6, minVersion: 5, scenario: 'gf-1990',
+      extent: { from: 5, dx: 0, dy: 0, oldW: 258, oldH: 300, newW: 330, newH: 318,
+        oldRegionIds: CM.GF_DATA.data.regions.map(r => r.id).filter(id => !['zengcheng_m', 'longxue', 'shenzhen'].includes(id)).concat(CM.GF_DATA.data.defaultRegion.id),
+        oldLandmarkIds: CM.GF_DATA.data.landmarks.map(l => l.id),
+        note: '地图向东扩大到新塘、永宁、仙村、朱村与中新，向南扩大到横沥、龙穴岛北部与均安' },
+      // 地图选择页：地区、一句话特色、介绍、特色卡、大事年表、难度（1–4）
+      region: '中国内地', tagline: '珠江两岸、广佛两城，从第一条线开始', difficulty: 2, tags: ['双城', '无地铁开局', '越江', '一图两城'],
+      intro: '1990 年的广州还没有一公里地铁，隔壁的佛山也一样。广州老城的街巷挤满公交与自行车，天河才刚刚起步，珠江新城仍是一片农田；佛山市区挤在祖庙和石湾一带，南海、顺德的专业镇遍地开花。两座城市在同一张地图上、共用一个资金账户，地铁不设市界。你要在老城与天河之间画下第一条线，再跟着两座城市一路向东、向南跨过珠江，把广佛连成一张网。',
+      features: [['bridge', '珠江与河网', '珠江和东平水道、潭洲水道把两城切成几块，越江段可以建隧道或桥梁'], ['map', '57 个片区逐年开放', '珠江新城、番禺、大学城、花都、知识城、增城、南沙与佛山新城、千灯湖按真实年份开放，新白云机场在图内'], ['building', '44 处真实地标', '中山纪念堂、广州塔、佛山祖庙、世纪莲按落成年份出现'], ['flag', '16 项历史任务', '参考广州地铁与佛山的发展需求，不要求复刻真实线路'], ['factory', '专业镇与多中心', '佛山的家电、家具、陶瓷、铝材各有自己的镇，岗位分散在几个中心']],
+      highlights: [[1992, '顺德、南海撤县设市'], [1996, '广州东站建成'], [2004, '新白云机场与大学城启用'], [2010, '亚运会与广佛线开通'], [2017, '佛山西站启用']],
+      geo: CM.GEOS.gf, data: CM.GF_DATA.data,
+      cfg: GF_CFG,
+      cam: { cx: 136, cy: 133, zoom: 18 },   // 镜头对准广州老城（v3.9 合图后原广州格坐标 +14、−4）
     },
   };
   // 其他地图（教程与新增城市）由各自的数据文件登记为 CM.MAP_LIST；未写的配置项沿用广州样本
@@ -98,27 +129,27 @@
   Object.assign(CM.DATA, MAPS.gz.data);
   for (const k of CFG_KEYS) if (k !== 'START') CFG[k] = MAPS.gz.cfg[k];
   // 地图范围扩展的存档迁移（地图版本升级）：spec = { from, dx, dy, oldW, oldH, oldRegionIds, oldLandmarkIds, note }。
-  // dx / dy 为新格网中原地图左上角的位置（格，须为交通小区边长 4 的倍数，投影系数不变）。只改解析出的存档副本：
+  // dx / dy 为新格网中原地图左上角的位置（格）。投影系数不变，交通小区边长可与扩图同步变更。只改解析出的存档副本：
   //  · 城市逐格数据放入新格网对应位置，新增范围标记为待生成（载入时按存档年份生成，见 City.fillNewCells）；
   //  · 区域与地标状态改为按 id 对应（存档没有 id 时用旧版本的 id 列表补上）；
   //  · 车站、轨道控制点、任务锚点平移；片区编号（动态任务与冷却记录）按新格网换算；
   //  · 城市经济在载入后按新增范围的岗位比例调整统计口径（见 game.js），资金、债务、任务、历史记录保持不变。
   // spec 也可以是按版本排列的数组（v2.2：香港第 2 版再向西扩大为第 3 版），旧存档依次迁移；每步的新格网尺寸为 newW / newH，缺省为当前地图尺寸
-  CM.extentMigration = function (specs) {
-    const ZN = CFG.ZONE, list = (Array.isArray(specs) ? specs : [specs]).slice().sort(function (a, b) { return a.from - b.from; });
-    for (const spec of list) if (spec.dx % ZN || spec.dy % ZN) throw new Error('地图扩展偏移须为交通小区边长的倍数');
+  CM.extentMigration = function (specs, zone) {
+    const list = (Array.isArray(specs) ? specs : [specs]).slice().sort(function (a, b) { return a.from - b.from; });
     return function (p, from) {
       const steps = list.filter(function (s) { return s.from >= from; });
       if (!steps.length || steps[0].from !== from) throw new Error('不支持从第 ' + from + ' 版迁移');
-      for (const spec of steps) migrateStep(p, spec, from);
+      for (const spec of steps) migrateStep(p, spec, from, spec.zone || zone);
       return p;
     };
   };
-  function migrateStep(p, spec, from0) {
-    const ZN = CFG.ZONE, from = spec.from;
+  function migrateStep(p, spec, from0, ZN) {
+    const OZ = spec.oldZone || ZN, from = spec.from;
     {
       const m = MAPS[p.meta.map || 'gz'], W = spec.newW || m.cfg.W, H = spec.newH || m.cfg.H, oW = spec.oldW, oH = spec.oldH, dx = spec.dx, dy = spec.dy;
       if (dx < 0 || dy < 0 || dx + oW > W || dy + oH > H) throw new Error('新旧格网尺寸不匹配');
+      if (oW % OZ || oH % OZ || W % ZN || H % ZN || (OZ === ZN && (dx % ZN || dy % ZN))) throw new Error('地图扩展与交通小区尺寸不匹配');
       const C = p.city;
       // 逐格数据（前一步迁移留下的待生成标记一并平移）
       const keys = ['pop', 'jobs', 'bh', 'taken', 'lu', 'street', 'urbanYear'];
@@ -157,11 +188,12 @@
       for (const net of [p.net, p.netGone]) if (net) {
         for (const station of Object.values(net.stations)) {
           sh(station);
+          if (spec.retiredPortals?.includes(station.portal)) delete station.portal;
           const target = station.feeder?.bus?.target;
           if (Array.isArray(target)) { target[0] += dx; target[1] += dy; }
         }
-        for (const transfer of net.community?.transfers || []) {
-          transfer.pts = transfer.pts.map(([x, y]) => [x + dx, y + dy]);
+        for (const transfer of [...(net.community?.transfers || []), ...Object.values(net.links || {})]) {
+          if (transfer.pts) transfer.pts = transfer.pts.map(([x, y]) => [x + dx, y + dy]);
           if (transfer.anchor) transfer.anchor = [transfer.anchor[0] + dx, transfer.anchor[1] + dy];
         }
         for (const contract of net.community?.services || []) sh(contract);
@@ -177,11 +209,17 @@
       }));
       for (const find of p.finds || []) { find.x += dx; find.yy += dy; }
       // 片区编号
-      const oZW = oW / ZN, nZW = W / ZN, zmap = function (z) { return ((z / oZW) | 0) * nZW + (z % oZW) + dx / ZN + (dy / ZN) * nZW; };
+      const oZW = oW / OZ, nZW = W / ZN;
+      const zmap = function (z, point) {
+        if (!Number.isInteger(z) || z < 0 || z >= oZW * (oH / OZ)) return z;
+        const x = point && Number.isFinite(point.x) ? point.x : (z % oZW + 0.5) * OZ + dx;
+        const y = point && Number.isFinite(point.y) ? point.y : (Math.floor(z / oZW) + 0.5) * OZ + dy;
+        return U.clamp(Math.floor(y / ZN), 0, H / ZN - 1) * nZW + U.clamp(Math.floor(x / ZN), 0, nZW - 1);
+      };
       const shiftCool = function (key) {
         return key.replace(/^at:(-?[\d.]+),(-?[\d.]+)$/, (s, x, y) => 'at:' + (+x + dx).toFixed(1) + ',' + (+y + dy).toFixed(1));
       };
-      migrateZoneRefs(p, zmap, sh, shiftCool);
+      migrateZoneRefs(p, zmap, sh, shiftCool, OZ !== ZN);
       // 城市经济：载入后按新增范围调整统计口径（连续迁移时原范围随后续步骤平移）
       if (p.macro) { const ar = p.macro.areaRebase; if (ar && ar.oldBox && from > from0) { ar.oldBox[0] += dx; ar.oldBox[1] += dy; } else p.macro.areaRebase = { from: from, oldBox: [dx, dy, oW, oH] }; }
       const prevNote = p.mapUpgrade && from > from0 ? p.mapUpgrade.note : '';
@@ -189,7 +227,7 @@
     }
   }
   // 地图平移与小区细分共用存档里的小区引用。细分不移动格坐标或按坐标记录的冷却。
-  function migrateZoneRefs(p, zmap, move = () => {}, shiftCool = key => key) {
+  function migrateZoneRefs(p, zmap, move = () => {}, shiftCool = key => key, precise = false) {
     const taskKey = key => key.replace(/^(cong|cov):(\d+)$/, (_, kind, z) => kind + ':' + zmap(+z));
     const fixTask = function (t) {
       if (!t) return;
@@ -201,8 +239,8 @@
       move(t.spot);
       (t.parts || []).forEach(fixTask);
     };
-    for (const contract of p.net?.community?.services || []) {
-      if (Number.isInteger(contract.z)) contract.z = zmap(contract.z);
+    for (const net of [p.net, p.netGone]) for (const contract of net?.community?.services || []) {
+      if (Number.isInteger(contract.z)) contract.z = zmap(contract.z, precise ? contract : null);
     }
     const tasks = p.tasks || {};
     for (const list of [tasks.active, tasks.done, tasks.failed, tasks.offers, tasks.adjusted]) (list || []).forEach(fixTask);
@@ -251,7 +289,7 @@
   }
 
   // 声明了范围扩展（extent）的地图：旧版本存档按扩展规格迁移
-  for (const id in MAPS) if (MAPS[id].extent && !MAPS[id].migrate) MAPS[id].migrate = CM.extentMigration(MAPS[id].extent);
+  for (const m of Object.values(MAPS)) if (m.extent && !m.migrate) m.migrate = CM.extentMigration(m.extent, m.cfg.ZONE);
   for (const m of Object.values(MAPS)) if (m.zoneChange && !m.migrate) m.migrate = zoneMigration(m, m.zoneChange);
   // 杭州、武汉：第 2→3 版只调整了展示（格网、区域编号与玩家线网不变），第 2 版存档按第 3 版继续迁移；
   // v2.2 起第 3→4 版向外扩大（萧山机场、天河机场，见各自的 extent）

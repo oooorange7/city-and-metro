@@ -28,7 +28,7 @@
     const C = g.compiled, net = g.net || C.net, acc = g.model.net?.C === C ? g.model.net.acc : null;
     if (!anchors?.length || !C.stations.length) return null;
     const graph = C.stations.map(() => []), usable = i => i != null && (!C.serviced || C.serviced[i]);
-    const rawTransfers = new Map((Q.state(net)?.transfers || []).map(t => [t.id, t]));
+    const rawTransfers = new Map(Q.transfers(net).map(t => [t.id, t]));
     const stationCost = i => M.stationCost(C.stations[i].type, C.stations[i].size, year);
     const link = (a, b, edge) => { if (usable(a) && usable(b)) graph[a].push({ ...edge, to: b }); };
     for (const cs of C.segs.values()) {
@@ -37,7 +37,7 @@
       link(a, b, edge); link(b, a, edge);
     }
     for (const t of acc?.transfers || []) {
-      const raw = rawTransfers.get(t.id) || (Q.state(net)?.transfers || []).find(q => q.a === C.stations[t.a]?.id && q.b === C.stations[t.b]?.id || q.b === C.stations[t.a]?.id && q.a === C.stations[t.b]?.id);
+      const raw = rawTransfers.get(t.id) || Q.transfers(net).find(q => q.a === C.stations[t.a]?.id && q.b === C.stations[t.b]?.id || q.b === C.stations[t.a]?.id && q.a === C.stations[t.b]?.id);
       let cost = 0;
       if (byCost && t.inside && raw) {
         const v = raw.kind === 'vertical' ? Q.verticalInfo(net, raw) : null;

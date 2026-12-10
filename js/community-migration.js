@@ -11,7 +11,7 @@
     let path=d.pts||[];const st=net.stations[d.station];
     if(version>=.4&&st&&net.lines[d.line]){
       const ca=Math.cos(d.angle||0),sa=Math.sin(d.angle||0),dir=d.gateEnd||Math.sign((st.x-d.x)*ca+(st.y-d.y)*sa)||1,world=(x,y)=>[d.x+(ca*x-sa*y)/CFG.CELL_M,d.y+(sa*x+ca*y)/CFG.CELL_M];
-      const gate=d.layout===2?world(dir*length*.48,0):[d.x,d.y],end=M.stationRailPoint(net,st.id,d.line),angle=M.platformDir(net,st.id,d.line)||0,prev=path.length>2?path[path.length-2]:gate,sign=Math.sign((prev[0]-end[0])*Math.cos(angle)+(prev[1]-end[1])*Math.sin(angle))||1,half=M.platformHalf(st)/CFG.CELL_M,approach=[end[0]+Math.cos(angle)*sign*half,end[1]+Math.sin(angle)*sign*half];
+      const gate=d.layout===2?world(dir*length*.48,0):[d.x,d.y],end=M.stationRailPoint(net,st.id,d.line),angle=M.platformDir(net,st.id,d.line)||0,prev=path.length>2?path[path.length-2]:gate,sign=Math.sign((prev[0]-end[0])*Math.cos(angle)+(prev[1]-end[1])*Math.sin(angle))||1,half=M.platformHalf(st,d.line)/CFG.CELL_M,approach=[end[0]+Math.cos(angle)*sign*half,end[1]+Math.sin(angle)*sign*half];
       const ax=((approach[0]-d.x)*ca+(approach[1]-d.y)*sa)*CFG.CELL_M,ay=(-(approach[0]-d.x)*sa+(approach[1]-d.y)*ca)*CFG.CELL_M,bends=path.slice(1,-1),leadX=dir*(length/2+60),route=d.layout===2?[gate,world(leadX,0)]:[gate];
       if(bends.length)route.push(...bends);else if(d.layout===2&&ax*dir<length/2+60){const y=(Math.sign(ay)||1)*(width/2+80);route.push(world(leadX,y),world(U.clamp(ax,-length/2-80,length/2+80),y));}
       const ctrl=[...route,approach,end].filter((p,i,a)=>i===0||U.dist(...p,...a[i-1])>1e-7);ctrl.plat=true;path=M.geomFromControl(ctrl,'surface',city).pts;

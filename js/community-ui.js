@@ -9,15 +9,30 @@
   const commit=(ui,fn)=>{const r=ui.g().edit(fn);if(r.error)ui.toast(r.error,'bad');else{ui.toast('已加入草案，可预览费用并整批撤销','info');ui.markUnsaved();ui.rerenderPage();}return r;};
   const netOf=g=>g.draft?g.draft.net:g.net;
   UI.prototype.platformControl=function(id){
-    const ui=this,g=ui.g(),s=netOf(g).stations[id],row=h('div',{class:'seg-ctl'});
-    for(const cars of [4,6,8])row.append(h('button',{class:M.platformCars(s)===cars?'on':'',onclick:()=>commit(ui,n=>{n.stations[id].platformCars=cars;})},cars+' 节'));
-    return h('div',{class:'field'},h('label',null,'站台长度（独立于站厅）'),row,note('只限制停靠编组；加长会增加工程量、占地与站端直线段。'));
+    const ui=this,g=ui.g(),net=netOf(g),s=net.stations[id],lines=M.stationLines(net,id);
+    const choice=ui.communityPlatformSelection;
+    const lid=choice?.sid===id&&lines.includes(choice.lid)?choice.lid:lines[0];
+    const group=h('div',{class:'field'},h('label',null,'站台长度'));
+    if(lines.length>1){
+      const picker=h('div',{class:'seg-ctl mg-platform-lines','role':'group','aria-label':'选择站台线路'});
+      for(const line of lines)picker.append(h('button',{class:lid===line?'on':'','aria-pressed':String(lid===line),onclick:()=>{
+        ui.communityPlatformSelection={sid:id,lid:line};ui.rerenderPage();
+        document.querySelector('[aria-label="选择站台线路"] button.on')?.focus();
+      }},h('span',{class:'dot',style:{background:net.lines[line].color}}),net.lines[line].name));
+      group.append(picker);
+    }
+    const row=h('div',{class:'seg-ctl','role':'group','aria-label':'设置站台长度'});
+    for(const cars of [4,6,8])row.append(h('button',{class:M.platformCars(s,lid)===cars?'on':'','aria-pressed':String(M.platformCars(s,lid)===cars),
+      onclick:()=>commit(ui,n=>M.setPlatformCars(n,id,lid,cars))},cars+' 节'));
+    group.append(row);
+    if(s.plats?.[lid]?.shared)group.append(note('两条线路共用站台，长度同步调整。'));
+    return group;
   };
   const stationBuild=UI.prototype.stationBuild;
   UI.prototype.stationBuild=function(id){const el=stationBuild.call(this,id);el.prepend(this.platformControl(id));el.append(button('从本站设置换乘通道',()=>{this.communityStation=id;this.openPage('community');}));return el;};
   UI.prototype.showCommunityBatch=function(kind,ids,refresh){
     const ui=this,g=ui.g(),size=select([['','保持站厅规模'],...C.SIZES.map(k=>[k,CFG.metro.sizeName[k]])],''),cars=select([['','保持站台长度'],[4,'4 节'],[6,'6 节'],[8,'8 节']],''),type=select([['','保持建设方式'],['underground','地下'],['surface','地面'],['elevated','高架']],''),speed=select([['','保持速度'],...CFG.metro.speedGrades.map(v=>[v.kmh,v.kmh+' km/h'])],''),body=h('div',{class:'mg-form'}),pv=h('div',{class:'batch-pv'});
-    const change=n=>{for(const id of ids){if(kind==='stations'){const s=n.stations[id];if(!s)return{error:'部分选中车站已不存在，请重新选择'};if(size.value)s.size=size.value;if(cars.value)s.platformCars=+cars.value;if(type.value)s.type=type.value;}else{const line=n.lines[id];if(!line)return{error:'部分线路已不存在'};if(speed.value)line.speed=+speed.value;if(cars.value)for(const sid of M.lineTopo(n,id).stations||[])n.stations[sid].platformCars=+cars.value;if(type.value)for(const seg of M.lineSegs(n,id))seg.type=type.value;}}M.normalizeLevels(n);};
+    const change=n=>{for(const id of ids){if(kind==='stations'){const s=n.stations[id];if(!s)return{error:'部分选中车站已不存在，请重新选择'};if(size.value)s.size=size.value;if(cars.value)M.setPlatformCars(n,id,null,+cars.value);if(type.value)s.type=type.value;}else{const line=n.lines[id];if(!line)return{error:'部分线路已不存在'};if(speed.value)line.speed=+speed.value;if(cars.value)for(const sid of M.lineTopo(n,id).stations||[])M.setPlatformCars(n,sid,id,+cars.value);if(type.value)for(const seg of M.lineSegs(n,id))seg.type=type.value;}}M.normalizeLevels(n);};
     const render=()=>{const result=C.preview(g,change);if(result.error){pv.textContent=result.error;return;}const existing=g.draft?g.draftEval().total:0;pv.replaceChildren(h('b',null,'本批选择 '+ids.length+' 项'),h('div',null,'新增投资约 '+U.fmtMoney(Math.max(0,result.ev.total-existing))+' · 整份草案 '+U.fmtMoney(result.ev.total)),h('div',{class:result.ev.conflicts.length?'bad':'muted'},result.ev.conflicts.length?'草案共有 '+result.ev.conflicts.length+' 处冲突；加入后可继续在地图调整':'未发现新增建设冲突'),note('这一步只加入草案，不立即购买或确认建设；Ctrl+Z 一次撤销整批。'));};
     if(kind==='stations')body.append(field('站厅规模',size));else body.append(field('运行速度',speed));
     body.append(field(kind==='stations'?'站台长度':'沿线站台长度',cars),field('建设方式',type),pv);for(const input of [size,cars,type,speed])input.onchange=render;render();
@@ -78,8 +93,8 @@
       f?note('本月合理运营成本基准 '+U.fmtMoney(f.benchmark)+'；约定经常收入 '+U.fmtMoney(f.revenue)+'；经营补偿 '+U.fmtMoney(f.support)+'。'):note('进入下一个结算月后显示本月经营补偿。'),
       note(live.finance?'经营补偿与建设专项分开核算；建设专项不能用于日常运营。':'当前使用原版财政规则或无限资金。')));
     const stationRows=Object.values(net.stations).map(s=>[s.id,s.name]),first=ui.communityStation||stationRows[0]?.[0],a=select(stationRows,first),to=select(stationRows,stationRows.find(r=>r[0]!==first)?.[0]),type=select([['underground','地下'],['surface','地面'],['elevated','高架']],'underground');
-    const transferList=h('div',{class:'mg-list'},state.transfers.map(t=>h('div',{class:'mg-list-row'},h('div',{class:'grow'},h('b',null,(net.stations[t.a]?.name||'已移除')+'—'+(net.stations[t.b]?.name||'已移除')),h('small',null,(t.kind==='vertical'?'上下换乘':CFG.metro.typeName[t.type]+'通道')+' · '+Math.round(t.kind==='vertical'?(C.verticalInfo(net,t)?.rise||0):C.pathLength(t.pts))+(t.kind==='vertical'?' m 高差':' m')+' · 走行 '+C.transferTime(net,t).toFixed(1)+' 分钟')),button('拆除',()=>ui.confirm('拆除换乘通道？','乘客将改走其他通道或站外路径；建设费不退。','加入拆除草案',()=>commit(ui,n=>{n.community.autoTransferExcluded=n.community.autoTransferExcluded||[];n.community.autoTransferExcluded.push(C.transferPair(t.a,t.b));n.community.transfers=n.community.transfers.filter(x=>x.id!==t.id);}),true)))));
-    el.append(card('换乘通道',note('手动通道实际路径最多 500 m，自动连接仍按所选距离。走行、高差和工程拆迁费用照常计算。'),field('起点站',a),field('终点站',to),field('通道层次',type),h('div',{class:'row'},button('预览直连通道',()=>commit(ui,n=>C.newTransfer(n,a.value,to.value,type.value,[]))),button('在地图绘制折点',()=>ui.startCommunityPlacement({kind:'transfer',a:a.value,b:to.value,type:type.value,bends:[]}))),transferList));
+    const transferList=h('div',{class:'mg-list'},C.transfers(net).map(t=>h('div',{class:'mg-list-row'},h('div',{class:'grow'},h('b',null,(net.stations[t.a]?.name||'已移除')+'—'+(net.stations[t.b]?.name||'已移除')),h('small',null,(t.kind==='vertical'?'上下换乘':CFG.metro.typeName[t.type]+'通道'+(t.w==='wide'?'（加宽）':''))+' · '+Math.round(t.kind==='vertical'?(C.verticalInfo(net,t)?.rise||0):C.pathLength(t.pts))+(t.kind==='vertical'?' m 高差':' m')+' · 走行 '+C.transferTime(net,t).toFixed(1)+' 分钟')),t.kind!=='vertical'&&t.w!=='wide'?button('加宽并装自动步道',()=>commit(ui,n=>{n.links[t.id].w='wide';})):null,button('拆除',()=>ui.confirm('拆除换乘通道？','乘客将改走其他通道或站外路径；建设费不退。','加入拆除草案',()=>commit(ui,n=>{C.removeTransfer(n,t.id);}),true)))));
+    el.append(card('换乘通道',note('手动通道实际路径最多 '+C.MANUAL_TRANSFER_M+' m，自动连接仍按所选距离。走行、高差和工程拆迁费用照常计算。'),field('起点站',a),field('终点站',to),field('通道层次',type),h('div',{class:'row'},button('预览直连通道',()=>commit(ui,n=>C.newTransfer(n,a.value,to.value,type.value,[]))),button('在地图绘制折点',()=>ui.startCommunityPlacement({kind:'transfer',a:a.value,b:to.value,type:type.value,bends:[]}))),transferList));
     const lineSelect=select(Object.values(g.net.lines).map(l=>[l.id,l.name]),Object.keys(g.net.lines)[0]);
     el.append(card('配车与经营建议',field('线路',lineSelect),button('查看配车建议',()=>ui.communityFleetAdvice(lineSelect.value)),note('先利用合适的闲置车，再提出采购。系统不擅自购买，仍检查站台长度和列车速度。')));
     el.append(card('通勤图怎么看',note('地图为工作日早高峰、从交通小区出发的混合方式平均通勤；固定色标 10–60 分钟。它不是地铁行车时间，也不是修线节省的时间。'),note('建设效果请打开草案预测：同一时点的基础方案与草案方案对照；不要把城市多年变化全部归因于线路。')));
@@ -108,8 +123,8 @@
   const metroDraw=CM.Renderer.prototype.drawMetro;
   CM.Renderer.prototype.drawMetro=function(ctx,ui){metroDraw.call(this,ctx,ui);const g=this.game;if(!g)return;const net=netOf(g),state=C.state(net);if(!state||!state.enabled)return;const dark=document.documentElement.dataset.theme==='dark',ink=dark?'#bac9d8':'#23394e';
     ctx.save();
-    for(const t of state.transfers)if(t.kind!=='vertical')C.drawPath(ctx,this,t.pts,M.typeH(t.type),dark?'#d2af66':'#9b722d',!!g.draft);
-    const key=g.netVersion+':'+(g.draft?g.draft.ver:'live');if(!this._communityPlatforms||this._communityPlatforms.net!==net||this._communityPlatforms.key!==key){const entries=[];M.withSegIndex([net],()=>{for(const s of Object.values(net.stations))for(const p of CM.Renderer.platformsOf(net,s,M.stationLines(net,s.id))){const x=s.x-Math.sin(p.a)*p.off,y=s.y+Math.cos(p.a)*p.off;entries.push({sid:s.id,lid:p.lid,z:M.typeH(p.t),poly:C.rect(x,y,M.platformHalf(s)*2,18,p.a)});}});this._communityPlatforms={net,key,entries};}
+    for(const t of C.transfers(net))if(t.kind!=='vertical')C.drawPath(ctx,this,t.pts,M.typeH(t.type),dark?'#d2af66':'#9b722d',!!g.draft);
+    const key=g.netVersion+':'+(g.draft?g.draft.ver:'live');if(!this._communityPlatforms||this._communityPlatforms.net!==net||this._communityPlatforms.key!==key){const entries=[];M.withSegIndex([net],()=>{for(const s of Object.values(net.stations))for(const p of CM.Renderer.platformsOf(net,s,M.stationLines(net,s.id))){const x=s.x-Math.sin(p.a)*p.off,y=s.y+Math.cos(p.a)*p.off;entries.push({sid:s.id,lid:p.lid,z:M.typeH(p.t),poly:C.rect(x,y,M.platformHalf(s,p.lid)*2,18,p.a)});}});this._communityPlatforms={net,key,entries};}
     if(!C.drawInterchangePlatforms&&this.z>=14)for(const p of this._communityPlatforms.entries){const q=p.poly.map(v=>this.P(v[0],v[1],p.z));if(q.every(v=>v.x<-30||v.x>this.w+30||v.y<-30||v.y>this.h+30))continue;ctx.beginPath();q.forEach((v,i)=>i?ctx.lineTo(v.x,v.y):ctx.moveTo(v.x,v.y));ctx.closePath();ctx.fillStyle=dark?'#263849':'#f6f7f5';ctx.fill();ctx.strokeStyle=p.lid?CM.Accessibility.line(net.lines[p.lid]):ink;ctx.lineWidth=2;ctx.stroke();}
     ctx.restore();
   };

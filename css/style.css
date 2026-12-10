@@ -1346,6 +1346,9 @@ button:focus-visible, [role="option"]:focus-visible, [role="tab"]:focus-visible,
 .ptabs button .ico { width: 15px; height: 15px; }
 .ptabs button:hover { color: var(--text); }
 .ptabs button.on { background: var(--surface-solid); color: var(--accent); box-shadow: var(--shadow-sm); }
+.tk-tabs { gap: 4px; padding: 4px; }
+.tk-tabs button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: center; min-height: 44px; line-height: 1.2; white-space: normal; text-align: center; overflow-wrap: anywhere; }
+.tk-tab-count { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .8; }
 .fin-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
 .fin-cards .stat { padding: 8px 9px; }
 .fin-cards .stat .v { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

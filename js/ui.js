@@ -1152,12 +1152,16 @@
     const net = g.draft ? g.draft.net : g.net;
     // 未建成的当前站台可直接在建设工具条调整；已建车站仍走详情中的改建草案。
     const platformId = T.tool === 'line' ? T.chain : T.tool === 'station' && this.selection && this.selection.kind === 'station' ? this.selection.id : null;
-    const platformStation = platformId && net.stations[platformId] && !g.net.stations[platformId] ? net.stations[platformId] : null;
+    const platformLines=platformId?M.stationLines(net,platformId):[];
+    const platformLine=T.tool==='line'&&platformLines.includes(T.lineChoice)?T.lineChoice:platformLines.length===1?platformLines[0]:null;
+    const platformStation = platformId && net.stations[platformId] && !g.net.stations[platformId] &&
+      (platformLine || !platformLines.length) ? net.stations[platformId] : null;
+    const currentCars=platformStation?M.platformCars(platformStation,platformLine):T.platformCars||6;
     const gridOn = !!(CM.Grid && CM.Grid.on()), snapOn = !!(CM.Grid && CM.Grid.snapOn());
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.platformCars, platformStation && platformId, platformStation && M.platformCars(platformStation), T.curveMode, T.newLineSpeed, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length].join('|');
+    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.platformCars, platformStation && platformId, currentCars, T.curveMode, T.newLineSpeed, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length].join('|');
     if (key === this._toKey && !el.classList.contains('hidden')) return;
     this._toKey = key;
     const self = this, mc = CFG.metro, y = g.clock.y;
@@ -1179,9 +1183,9 @@
     const typeCtl = grp('方式', segc(T.buildType, [['underground', '地下', '造价最高；越江为隧道，可穿越山体与保护建筑'], ['surface', '地面', '造价最低；越江为桥梁，两条地面线不能平交'], ['elevated', '高架', '造价居中；越江为桥梁']], function (v) { T.buildType = v; }));
     const sizeCtl = function (label) { return grp(label, segc(T.stationSize, ['S', 'M', 'L', 'XL', 'XXL'].map(function (sz) { return [sz, mc.sizeName[sz].replace('型', ''), mc.sizeName[sz] + '站厅：' + U.fmtInt(mc.stationCap[sz]) + ' 人次/时 · 约 ' + U.fmtMoney(M.stationCost(T.buildType, sz, y))]; }), function (v) { T.stationSize = v; })); };
     const platformCtl = function () {
-      const ctl = segc(platformStation ? M.platformCars(platformStation) : T.platformCars || 6, [4,6,8].map(function(n){return[n,n+' 节'];}),function(v){
+      const ctl = segc(currentCars, [4,6,8].map(function(n){return[n,n+' 节'];}),function(v){
         if (platformStation) {
-          const r = g.edit(function(n){ if (n.stations[platformId]) n.stations[platformId].platformCars = +v; });
+          const r = g.edit(n=>M.setPlatformCars(n,platformId,platformLine,+v));
           if (r.error) { self.toast(r.error, 'bad'); return; }
           self.markUnsaved();
         }
@@ -1193,7 +1197,7 @@
     this._replacingToolOpts = true;
     try { el.innerHTML = ''; } finally { this._replacingToolOpts = false; }
     if (T.tool === 'line') {
-      if (!T.chain || !net.stations[T.chain]) el.appendChild(hint('route', '点击空地开始新线路 · 点击线路端点继续延长'));
+      if (!T.chain || !net.stations[T.chain]) el.appendChild(hint('route', '点击空地开始绘线 · 长按拖动可设站台'));
       else {
         const opts = [['new', T.lineName('new').replace('（新）', ''), '从「' + net.stations[T.chain].name + '」开始一条新线路（与已有线路换乘）', T.nextLineColor()]];
         for (const lid of M.stationLines(net, T.chain)) {
@@ -1223,7 +1227,7 @@
       el.append.apply(el, snapCtl());
       if (T.chain) el.appendChild(h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成'));
     } else if (T.tool === 'station') {
-      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), h('span', { class: 'to-sep' }), typeCtl, sizeCtl('站厅'), platformCtl());
+      el.append(hint('station', '点击建站 · 长按拖动可设站台'), h('span', { class: 'to-sep' }), typeCtl, sizeCtl('站厅'), platformCtl());
       el.append.apply(el, snapCtl());
     } else if (T.tool === 'edit') {
       el.appendChild(hint('pencil', '拖动车站或圆点调整线形 · 拖动菱形增加转弯点 · 双击删除转弯点 · 选中车站后拖动旋转手柄调整站台方向 · Ctrl+点击多选'));
@@ -2773,7 +2777,7 @@
         } }, ic('pencil'), '重命名');
         grp.appendChild(h('div', { class: 'h save-name-heading' }, ic(gm.mode === 'free' ? 'sparkle' : 'trophy'), title, h('span', { class: 'tag' }, gm.mode === 'free' ? '自由建造' : '经营挑战'), mapId ? null : h('span', { class: 'tag info' }, (CM.MAPS[gm.map || 'gz'] || { name: gm.map }).name),
           h('div', { class: 'save-name-actions' }, rename,
-            h('button', { class: 'btn sm ghost danger', onclick: function () { self.confirm('删除整个进度？', '「' + gm.name + '」的全部 ' + gm.slots.length + ' 个存档将被永久删除。', '删除', function () { try { CM.Save.removeGame(gm.gameId); self.showSaveManager(inGame, mapId); } catch (e) { self.toast('删除失败：' + e.message, 'bad'); } }, true, 'trash'); } }, ic('trash'), '删除进度'))));
+            h('button', { class: 'btn sm ghost danger', onclick: function () { self.confirm('删除整个进度？', '「' + gm.name + '」的全部 ' + gm.slots.length + ' 个存档' + (window.MetroDesktop ? '将从列表移除，历史备份仍可在存档文件夹中查看。' : '将被永久删除。'), '删除', function () { try { CM.Save.removeGame(gm.gameId); self.showSaveManager(inGame, mapId); } catch (e) { self.toast('删除失败：' + e.message, 'bad'); } }, true, 'trash'); } }, ic('trash'), '删除进度'))));
         for (const sl of gm.slots) grp.appendChild(self.slotRow(sl, inGame));
         list.appendChild(grp);
       }
@@ -2781,10 +2785,18 @@
     draw();
     this.screenRefresh = draw;
     const back = function () { if (onBack) onBack(); else if (inGame) self.closeScreen(); else if (mapId) self.showMapSelect(mapId); else self.showStart(); };
+    const desktop = window.MetroDesktop;
+    const openSaves = desktop && h('button', { class: 'btn', onclick: async function () {
+      try {
+        const error = await desktop.openSaves();
+        if (error) throw Error(error);
+      } catch (error) { self.toast('无法打开存档文件夹：' + error.message, 'bad'); }
+    } }, ic('folder'), '打开存档文件夹');
     const card = h('div', { class: 'card wide' }, this.cardHead('folder', 'b-blue', '读取存档' + (mapId && CM.MAPS[mapId] ? ' · ' + CM.MAPS[mapId].name : '')),
-      h('div', { class: 'note' }, '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用两个轮换槽位，手动存档最多 ' + CFG.saves.maxManual + ' 个。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份。'),
+      h('div', { class: 'note' }, desktop ? '进度保存在本机。每个进度保留最近 12 份自动备份，手动存档也各有独立备份。可以从存档文件夹的 Backups 中导入旧版本。' :
+        '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用两个轮换槽位，手动存档最多 ' + CFG.saves.maxManual + ' 个。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份。'),
       list, fileIn,
-      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'), h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
+      h('div', { class: 'modal-actions' }, openSaves, h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'), h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
     this.openScreen(card, back);
   };
   UI.prototype.importFile = function (file, keepScreen) {

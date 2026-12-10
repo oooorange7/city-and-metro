@@ -3,8 +3,8 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.7.0',
-    TRAFFIC_MODEL: 5,      // 枢纽接驳与六候选站：旧档保留升级前备份并重算客流。
-    RULES_REVISION: 10,    // v2.7: stopped services, access and task settlement; back up earlier rules before upgrade.
+    TRAFFIC_MODEL: 6,      // 按多条合理路线分摊客流，旧档保留升级前备份并重算。
+    RULES_REVISION: 11,    // 线路可在同一座车站使用不同长度的站台。
     SAVE_FORMAT: 'city-metro-save',
     SAVE_VERSION: 2,
     SAVE_MIN_VERSION: 2,   // 1.1 起地图改为真实地理，旧版存档的城市数据与之不兼容
@@ -77,6 +77,10 @@
     // 中国内地：1994 年 3 月起隔周双休、1995 年 5 月起全面双休（史实）；比例为估算
     workWeek: { sat: [[1990, 1], [1994.1, 1], [1994.2, 0.5], [1995.3, 0.5], [1995.4, 0]], school: [[1990, 1], [1995.3, 1], [1995.4, 0]] },
 
+    link: {
+      speed: { std: 75, wide: 110 }, cap: { std: 30000, wide: 60000 },
+      wideK: 1.4, opsK: 0.15, queue: { free: 0.8, at1: 2, slope: 20, max: 30 },
+    },
     walk: {
       mPerMin: 75,              // 步行速度
       maxAccessM: 1125,         // 进出站最大步行距离（15 分钟）DEFAULT
