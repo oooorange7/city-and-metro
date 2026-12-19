@@ -348,7 +348,47 @@
   // 地图缩略图：水系、主要道路与铁路（不切换当前地图，直接解码该地图的数据），按主题配色，结果缓存。
   // v2.4：以前打开选择地图时逐张同步画图并编码（每张数十至数百毫秒，打开列表明显卡一下）。现在画图分成小段（生成器，每段几毫秒），
   // 编码交给 toBlob 在后台完成；主菜单空闲时预先生成，选图列表拿到就显示
-  const thumbs = {}, pend = {};
+  const GEO_FILE_MAP = { gz: 1, hz: 1, hk: 1, tk: 1, tp: 1, pa: 1, wh: 1, sh: 1, bj: 1, gz2: 1, sh2: 1, wlmq: 1, ld: 1, sz: 1, sg: 1, ny: 1, sy: 1, nj: 1, mi: 1, tj: 1, cq: 1, cd: 1, gf: 1 };
+  const thumbs = {}, pend = {}, drawn = {}, pendDraw = {}, geoLoading = {};
+  let prewarmToken = 0;
+  function evictMapGeo(id) {
+    if (!GEO_FILE_MAP[id]) return;
+    const m = MAPS[id];
+    if (!m || !m.geo || m.geo._evicted) return;
+    m.geo = { proj: m.geo.proj || null, _evicted: true };
+    if (CM.GEOS && CM.GEOS[id]) delete CM.GEOS[id];
+  }
+  CM.evictOtherGeos = function (keepId) {
+    prewarmToken++;
+    for (const id in MAPS) if (id !== keepId) evictMapGeo(id);
+    for (const k in drawn) delete drawn[k];
+  };
+  CM.ensureMapGeo = function (id) {
+    const m = MAPS[id];
+    if (!m) return Promise.resolve(null);
+    if (!GEO_FILE_MAP[id] || (m.geo && !m.geo._evicted)) return Promise.resolve(m.geo);
+    if (geoLoading[id]) return geoLoading[id];
+    if (typeof document === 'undefined') return Promise.reject(new Error('无法按需加载地图地理数据：' + id));
+    const prevGeo = CM.GEO, prevGz = CM.GEOS && CM.GEOS.gz;
+    return (geoLoading[id] = new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      s.src = 'js/geo_' + id + '.js';
+      const cleanup = function () { if (s.parentNode) s.parentNode.removeChild(s); delete geoLoading[id]; };
+      s.onload = function () {
+        cleanup();
+        if (CM.mapId !== 'gz' && prevGeo) CM.GEO = prevGeo;
+        if (id === 'gf' && CM.mapId === 'gz' && prevGz && CM.GEOS) CM.GEOS.gz = prevGz;
+        m.geo = (CM.GEOS && CM.GEOS[id]) || m.geo;
+        if (CM.I18n && CM.I18n.refreshNames) CM.I18n.refreshNames();
+        resolve(m.geo);
+      };
+      s.onerror = function () {
+        cleanup();
+        reject(new Error('无法加载城市地理数据（' + (m.name || id) + '）'));
+      };
+      document.head.appendChild(s);
+    }));
+  };
   const drawThumb = function* (id, theme, hd) {
     const m = MAPS[id];
     const G = m.geo, dec = CM.Geo.dec, Wc = m.cfg.W, Hc = m.cfg.H;
@@ -381,11 +421,11 @@
     return cv;
   };
   const finish = function (it) { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
-  // 同步取得（必须马上有图时；有缓存直接返回）
+  // 同步取得（必须马上有图时；有缓存直接返回，已释放的地图则返回 null 交由异步入口加载）
   CM.mapThumb = function (id, theme) {
     const key = id + ':' + theme;
     if (thumbs[key]) return thumbs[key];
-    if (!MAPS[id]) return null;
+    if (!MAPS[id] || !MAPS[id].geo || MAPS[id].geo._evicted) return null;
     thumbs[key] = finish(drawThumb(id, theme)).toDataURL('image/jpeg', 0.9);
     return thumbs[key];
   };
@@ -394,23 +434,24 @@
   const idle = window.requestIdleCallback ? function (f) { window.requestIdleCallback(f, { timeout: 400 }); } : function (f) { setTimeout(function () { f({ timeRemaining: function () { return 6; } }); }, 16); };
   // 画图（不编码）：结果是画布，可直接绘制或后台编码。每段至少做几毫秒——画面持续动画、
   // 空闲回调只能超时触发时（剩余时间为 0）也照常推进（v2.4 以前此时每 0.4 秒才画一小段，城市画面要等好几秒）
-  const drawn = {}, pendDraw = {};
   CM.mapThumbDraw = function (id, theme, hd) {
     const key = id + ':' + theme + (hd ? ':hd' : '');
     if (drawn[key]) return Promise.resolve(drawn[key]);
     if (pendDraw[key]) return pendDraw[key];
     if (!MAPS[id]) return Promise.resolve(null);
-    const it = drawThumb(id, theme, hd);
-    return (pendDraw[key] = new Promise(function (res) {
-      const step = function (dl) {
-        const t0 = performance.now(), budget = dl.didTimeout ? 8 : Math.max(4, dl.timeRemaining() - 1);
-        let r = it.next();
-        while (!r.done && performance.now() - t0 < budget) r = it.next();
-        if (!r.done) { idle(step); return; }
-        drawn[key] = r.value; delete pendDraw[key]; res(r.value);
-      };
-      idle(step);
-    }));
+    return (pendDraw[key] = CM.ensureMapGeo(id).then(function () {
+      const it = drawThumb(id, theme, hd);
+      return new Promise(function (res) {
+        const step = function (dl) {
+          const t0 = performance.now(), budget = dl.didTimeout ? 8 : Math.max(4, dl.timeRemaining() - 1);
+          let r = it.next();
+          while (!r.done && performance.now() - t0 < budget) r = it.next();
+          if (!r.done) { idle(step); return; }
+          drawn[key] = r.value; delete pendDraw[key]; res(r.value);
+        };
+        idle(step);
+      });
+    }, function () { delete pendDraw[key]; return null; }));
   };
   CM.mapThumbAsync = function (id, theme, hd) {
     const key = id + ':' + theme + (hd ? ':hd' : '');
@@ -418,9 +459,14 @@
     if (pend[key]) return pend[key];
     if (!MAPS[id]) return Promise.resolve(null);
     return (pend[key] = CM.mapThumbDraw(id, theme, hd).then(function (cv) {
+      if (!cv) { delete pend[key]; return null; }
       return new Promise(function (res) {
-        // 编码完成后画布不再保留（展示使用对象 URL）
-        const done = function (url) { thumbs[key] = url; delete pend[key]; delete drawn[key]; res(url); };
+        // 编码完成后画布不再保留（展示使用对象 URL），非当前使用中的地图顺便释放重型地理数据
+        const done = function (url) {
+          thumbs[key] = url; delete pend[key]; delete drawn[key];
+          if (id !== CM.mapId && (!CM.game || CM.game.mapId !== id) && id !== 'gz') evictMapGeo(id);
+          res(url);
+        };
         if (cv.toBlob) cv.toBlob(function (b) { done(b ? URL.createObjectURL(b) : cv.toDataURL('image/jpeg', 0.9)); }, 'image/jpeg', 0.9);
         else done(cv.toDataURL('image/jpeg', 0.9));
       });
@@ -434,11 +480,14 @@
     CM.mapThumbAsync(id, theme).then(function (url) { if (url) { img.src = url; img.classList.remove('thumb-wait'); } });
     return img;
   };
-  // 主菜单空闲时依次预生成全部地图的缩略图
+  // 主菜单空闲时依次预生成全部地图的缩略图（生成完非当前地图的缩略图后立即释放其地形数据）
   for (const id of ['wlmq','gz2','sh2']) if (MAPS[id]) { MAPS[id].data.traits ||= [{use:'finance',flavor:'cn'}]; CM.Traits?.build?.(MAPS[id]); }
   CM.prewarmThumbs = function (theme) {
-    const ids = CM.MAP_ORDER.slice(); let i = 0;
-    const next = function () { if (i < ids.length) CM.mapThumbAsync(ids[i++], theme).then(next); };
+    const ids = CM.MAP_ORDER.slice(), token = ++prewarmToken; let i = 0;
+    const next = function () {
+      if (token !== prewarmToken || CM.game || (CM.isLoading && CM.isLoading())) return;
+      if (i < ids.length) CM.mapThumbAsync(ids[i++], theme).then(next);
+    };
     next();
   };
 })(window.CM);

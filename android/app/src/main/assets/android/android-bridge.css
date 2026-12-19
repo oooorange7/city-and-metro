@@ -1,0 +1,98 @@
+/* Android landscape & tablet Keyboard+Mouse mode styling overrides */
+
+html, body {
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Keep start menu and modals clear of landscape camera cutouts */
+#screen.start {
+  padding-inline: max(16px, var(--safe-left, 0px)) max(16px, var(--safe-right, 0px));
+}
+
+/* Keep left vertical layer dock and legend clear of landscape camera cutouts */
+#dock.mg-map-dock {
+  left: max(12px, calc(var(--safe-left, 0px) + 4px));
+}
+
+#legendCard {
+  left: max(88px, calc(var(--safe-left, 0px) + 80px));
+}
+
+/* Constrain community forms and toolbars within compact landscape viewports */
+.mg-form,
+.mg-card,
+.mg-planning,
+.mg-fleet-tools {
+  max-width: 100%;
+}
+
+.mg-fleet-tools input {
+  min-width: 140px;
+}
+
+/* Comfortable touch targets in mobile/tablet touch mode while keeping KBM mode crisp */
+@media (pointer: coarse), (max-height: 540px) {
+  html:not([data-input-mode="kbm"]) .mg-card .btn,
+  html:not([data-input-mode="kbm"]) .mg-target .btn,
+  html:not([data-input-mode="kbm"]) .mg-service .btn,
+  html:not([data-input-mode="kbm"]) .mg-fold > summary {
+    min-height: 36px;
+  }
+}
+
+/* ================================================================
+   Tablet Keyboard & Mouse Mode (键鼠模式)
+   Android WebView often still reports (pointer: coarse) even when a
+   physical mouse and keyboard are attached to a tablet. When
+   data-input-mode="kbm" is active, restore the full desktop UX.
+   ================================================================ */
+
+html[data-input-mode="kbm"] #uitip {
+  display: flex !important;
+}
+
+html[data-input-mode="kbm"] .pausechip kbd,
+html[data-input-mode="kbm"] .pausechip .muted {
+  display: inline-flex !important;
+}
+
+html[data-input-mode="kbm"] .search-pop .srch-in kbd,
+html[data-input-mode="kbm"] .lp-opt kbd {
+  display: inline-flex !important;
+}
+
+html[data-input-mode="kbm"] #zoomCtl button[data-act="cam.zoomIn"],
+html[data-input-mode="kbm"] #zoomCtl button[data-act="cam.zoomOut"] {
+  display: grid !important;
+}
+
+@media (min-width: 901px) {
+  html[data-input-mode="kbm"] body.layer-panel-open #legendCard,
+  html[data-input-mode="kbm"] body.layer-panel-open #coach,
+  html[data-input-mode="kbm"] body.layer-panel-open #coachTip,
+  html[data-input-mode="kbm"] body.layer-panel-open #coachRing {
+    visibility: visible !important;
+    pointer-events: auto !important;
+  }
+
+  html[data-input-mode="kbm"] body.layer-panel-open #rightPanel {
+    display: flex !important;
+  }
+}
+
+/* Smooth mouse hover reveal for immersive exit pill in KBM mode */
+html[data-input-mode="kbm"] #immExit {
+  opacity: .35;
+}
+html[data-input-mode="kbm"] #immExit:hover,
+html[data-input-mode="kbm"] #immExit:focus-visible {
+  opacity: 1;
+}

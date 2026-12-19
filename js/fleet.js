@@ -81,6 +81,8 @@
     M({ id: 'hk-m', maps: ['hk'], name: '港铁 M-Train（都城嘉慕）', short: 'M-Train', from: 1977, to: 1995, cap: 330, price: 520, ops: 1, life: 40, look: 'steel', lookX: { band: '#c8102e' }, desc: '修正早期系统的不锈钢车，红色色带' }),
     M({ id: 'hk-k', maps: ['hk'], name: '港铁 K-Stock（现代 Rotem）', short: 'K-Stock', from: 2001, to: 2012, cap: 330, price: 560, ops: 0.93, look: 'whiteNew', desc: '将军澳线与东涌线的新车' }),
     M({ id: 'hk-q', maps: ['hk'], name: '港铁 Q-Train（中车长客）', short: 'Q-Train', from: 2020, to: 9999, cap: 330, price: 520, ops: 0.84, look: 'paint', desc: '更新换代的新列车' }),
+    M({ id: 'hk-eal-mlr', maps: ['hk'], fastStock: true, name: '九广铁路东铁电动车组（都城嘉慕）', short: '东铁电动车组', from: 1982, to: 2022, cap: 290, price: 520, ops: 1, life: 40, kmh: 120, look: 'classicLine', lookX: { body: '#e8d4a9', band: '#bc7627' }, desc: '1982 年起用于九广铁路电气化的交流电动车组' }),
+    M({ id: 'hk-eal-r', maps: ['hk'], fastStock: true, name: '港铁东铁 R-Train（现代 Rotem）', short: '东铁 R-Train', from: 2021, to: 9999, cap: 315, price: 490, ops: 0.87, kmh: 120, look: 'whiteNew', lookX: { band: '#62a7cd' }, desc: '2021 年起在东铁投入运营的新一代通勤列车' }),
     // 台北
     M({ id: 'tp-c301', maps: ['tp'], name: '台北捷运 C301 型（川崎重工）', short: 'C301', from: 1994, to: 2004, cap: 290, price: 560, ops: 0.98, max: 6, look: 'steel', lookX: { band: '#1a5aa6' }, desc: '高运量系统首批车辆' }),
     M({ id: 'tp-c371', maps: ['tp'], name: '台北捷运 C371 型', short: 'C371', from: 2004, to: 2013, cap: 290, price: 520, ops: 0.92, max: 6, look: 'whiteNew', desc: '新庄线、芦洲线等的车辆' }),
@@ -145,7 +147,7 @@
   F.recommend = function (mapId, y, need) {
     const a = F.available(mapId, y);
     if (need > 80) { const fast = a.filter(function (m) { return m.kmh >= need; }); if (fast.length) return fast[0]; }
-    return a[0] || BY.get('gen-early');
+    return a.find(function (m) { return !m.fastStock; }) || F.eraModel(mapId, y);
   };
   // 线路运行速度能否选用：80 km/h 及以下不限车型；更高的速度要当年买得到足够快的车型，否则给出最早开放的年份
   F.speedOpen = function (mapId, y, kmh) {
@@ -157,8 +159,8 @@
   const tooSlow = function (t, rt) { return rt.kmh > 80 && F.model(t.model).kmh < rt.kmh; };
   // 某年代的车型（旧存档与开局既有线路的车队）：当年可买的推荐车型；早于所有车型时取最早的通用车
   F.eraModel = function (mapId, y) {
-    const a = F.available(mapId, y); if (a.length) return a[0];
-    const own = MODELS.filter(function (m) { return (!m.maps || m.maps.indexOf(mapId) >= 0) && m.from <= y; }).sort(function (a, b) { return b.from - a.from; });
+    const a = F.available(mapId, y).find(function (m) { return !m.fastStock; }); if (a) return a;
+    const own = MODELS.filter(function (m) { return !m.fastStock && (!m.maps || m.maps.indexOf(mapId) >= 0) && m.from <= y; }).sort(function (a, b) { return b.from - a.from; });
     return own[0] || BY.get('gen-early');
   };
   // 价格：每节价格 × 节数 × 本城造价水平 × 当年造价指数
@@ -194,7 +196,10 @@
     return { r: rs[0], d: 0 };
   };
   // 最低服务水平所需的列车（早高峰）：按周转时间
-  F.floorNeed = function (rt) { return Math.max(1, Math.ceil(CM.Model.serviceFloor(rt, 0) * rt.cycleSec / 3600 - 1e-6)); };
+  F.floorNeed = function (rt, cycleSec) {
+    const cyc = cycleSec || rt.cycleSec;
+    return Math.max(1, Math.ceil(CM.Model.serviceFloor(rt, 0, cyc) * cyc / 3600 - 1e-6));
+  };
   const cache = new WeakMap();
   // 线网 net 各路线的车队计划：avail 各方向可用列车数，cap / cars / opsF 平均定员、编组与成本系数，units 各方向的列车（画面用），
   // manual 手动模式各方向各时段投入数，blocked 编组超过站台长度、不能上线的列车数。草案线网（预测）按随线配车补足最低需要
@@ -202,7 +207,7 @@
     const fl = g.fleet; if (!fl || !net || !net.C) return null;
     const hit = cache.get(net); if (hit && hit.ver === fl.ver && hit.ym === g.ym()) return hit.plan;
     const C = net.C, draft = C.net !== g.net, byLine = routesOfLine(C), y = g.clock.y;
-    const plan = C.routes.map(function (rt) { return { avail: [0, 0], units: [[], []], cap: rt.cap, cars: rt.cars, opsF: rt.opsK || 1, manual: null, blocked: 0, slow: 0, floor: F.floorNeed(rt) }; });
+    const plan = C.routes.map(function (rt) { return { avail: [0, 0], units: [[], []], cap: rt.cap, cars: rt.cars, opsF: rt.opsK || 1, manual: null, blocked: 0, slow: 0, floor: F.floorNeed(rt), maxKmh: rt.kmh, capped: false, legSec: rt.legSec, runSec: rt.runSec, cycleSec: rt.cycleSec }; });
     for (const t of fl.trains) {
       if (!t.line) continue; const rs = byLine.get(t.line); if (!rs) continue;
       const pos = placeOf(C, rs, t); if (!pos) continue;
@@ -215,19 +220,23 @@
     C.routes.forEach(function (rt, r) { if (rt.svc && (plan[r].units[0].length || plan[r].units[1].length)) onSvc.add(rt.lineId); });
     C.routes.forEach(function (rt, r) {
       const fp = plan[r], nd = rt.loop ? 2 : 1;
-      let n = 0, cap = 0, cars = 0, ops = 0;
+      let n = 0, cap = 0, cars = 0, ops = 0, minKmh = Infinity;
       for (let d = 0; d < nd; d++) {
         fp.units[d].sort(function (a, b) { return b.cap - a.cap; });
         fp.avail[d] = fp.units[d].length;
-        for (const u of fp.units[d]) { n++; cap += u.cap; cars += u.cars; ops += u.ops; }
+        for (const u of fp.units[d]) { n++; cap += u.cap; cars += u.cars; ops += u.ops; if (u.m && u.m.kmh < minKmh) minKmh = u.m.kmh; }
       }
       if (nd === 1) { fp.avail[1] = fp.avail[0]; fp.units[1] = fp.units[0]; }
       if (draft && !rt.svc && !onSvc.has(rt.lineId)) {   // 预测：随线配车会把全程交路的列车补到最低需要（用推荐车型）；加开的交路由玩家配车
         const m = F.recommend(g.mapId, y, rt.kmh), c = Math.min(rt.cars, m.max);
-        for (let d = 0; d < nd; d++) { const add = Math.max(0, fp.floor - fp.avail[d]); fp.avail[d] += add; n += add; cap += add * m.cap * c; cars += add * c; ops += add * m.ops; }
+        const dFloor = F.floorNeed(rt, CM.Metro.routeTiming(rt, Math.min(minKmh, m.kmh)).cycleSec);
+        for (let d = 0; d < nd; d++) { const add = Math.max(0, dFloor - fp.avail[d]); fp.avail[d] += add; n += add; cap += add * m.cap * c; cars += add * c; ops += add * m.ops; if (add > 0 && m.kmh < minKmh) minKmh = m.kmh; }
         if (nd === 1) fp.avail[1] = fp.avail[0];
       }
       if (n) { fp.cap = cap / n; fp.cars = cars / n; fp.opsF = ops / n * (rt.opsK || 1); }
+      const timing = CM.Metro.routeTiming(rt, n && isFinite(minKmh) ? minKmh : null);
+      fp.maxKmh = timing.maxKmh; fp.capped = timing.capped; fp.legSec = timing.legSec; fp.runSec = timing.runSec; fp.cycleSec = timing.cycleSec;
+      fp.floor = F.floorNeed(rt, timing.cycleSec);
       const o = fl.ops[rt.lineId];
       if (o && o.mode === 'manual') {
         fp.manual = [0, 1].map(function (d) { const s = o.n && o.n[F.svcId(rt, rt.loop ? d : 0)]; return [0, 1, 2, 3].map(function (p) { return s && s[p] != null ? Math.min(s[p], fp.avail[d]) : fp.avail[d]; }); });
@@ -254,9 +263,10 @@
       const net = g.model.net, C = net && net.C, res = g.model.results || g.model.ctxs;
       if (C) C.routes.forEach(function (rt, r) {
         const built = (CM.Agents && CM.Agents.lineBuiltYear(g.net, rt.lineId)) || CFG.START.y, by = Math.max(built, g.clock.y - 25), m0 = g.net.lines[rt.lineId] && g.net.lines[rt.lineId].model0, mdl = (m0 && MODELS.find(function (x) { return x.id === m0; })) || F.eraModel(g.mapId, by), cars = Math.min(rt.cars, mdl.max);
+        const cyc = CM.Metro.routeTiming(rt, mdl.kmh).cycleSec;
         for (let d = 0; d < (rt.loop ? 2 : 1); d++) {
           let f = 0; for (const dt of ['wd', 'we']) for (const P of res[dt].per) if (P && P.freq && P.freq.length === C.routes.length) f = Math.max(f, P.freqDir && P.freqDir.length === 2 * C.routes.length ? P.freqDir[2 * r + d] : P.freq[r]);
-          const need = Math.max(F.floorNeed(rt), Math.ceil(f * rt.cycleSec / 3600 - 1e-6)), n = need + Math.max(1, Math.round(need * 0.1));
+          const need = Math.max(F.floorNeed(rt, cyc), Math.ceil(f * cyc / 3600 - 1e-6)), n = need + Math.max(1, Math.round(need * 0.1));
           for (let i = 0; i < n; i++) newTrain(g, mdl, cars, F.price(g, mdl, cars, by), rt.lineId, F.svcId(rt, d), U.ymIndex(by, 1));
         }
       });
@@ -264,7 +274,37 @@
     const beforeSync = g.fleet.ver;
     F.sync(g);
     g.model.fleetSource = function (net) { return F.plan(g, net); };
-    if (bootstrap || g.fleet.ver !== beforeSync) g.model.applyFleet();
+    const pl0 = g.model.net && F.plan(g, g.model.net);
+    if (bootstrap || g.fleet.ver !== beforeSync || (pl0 && pl0.some(function (fp) { return fp.capped; }))) g.model.applyFleet();
+  };
+  // 旧档接管时没有适配车型：只修正接管当月按旧推荐买入、导致整条线无车可跑的车队。
+  F.repairTakeoverFleet = function (g) {
+    const C = g.compiled, fl = g.fleet, taken = new Map();
+    if (!fl || !C) return 0;
+    for (const s of Object.values(g.net.segments)) {
+      if (!s.tk || s.tk !== (g.net.lines[s.line] && g.net.lines[s.line].tk) || !s.built) continue;
+      const at = U.ymIndex(s.built[0], s.built[1]);
+      if (!taken.has(s.line) || at < taken.get(s.line)) taken.set(s.line, at);
+    }
+    let repaired = 0;
+    for (const [lid, at] of taken) {
+      const routes = C.routes.filter(function (rt) { return rt.lineId === lid; });
+      if (!routes.length || routes[0].kmh <= 80) continue;
+      const speed = routes[0].kmh, y = Math.floor(at / 12);
+      const models = F.available(g.mapId, y), legacy = models.filter(function (m) { return !m.fastStock; });
+      if (!legacy.length || legacy.some(function (m) { return m.kmh >= speed; })) continue;
+      const replacement = models.find(function (m) { return m.fastStock && m.kmh >= speed; });
+      if (!replacement) continue;
+      const trains = fl.trains.filter(function (t) { return t.line === lid; });
+      if (trains.some(function (t) { return F.model(t.model).kmh >= speed && routes.some(function (rt) { return rt.cars >= t.cars; }); })) continue;
+      for (const t of trains) {
+        if (t.bought !== at || t.model !== legacy[0].id || t.cars > replacement.max) continue;
+        t.model = replacement.id;
+        repaired++;
+      }
+    }
+    if (repaired) fl.ver++;
+    return repaired;
   };
   // 拆除线路后车队整理：线路已不存在的列车回到闲置车队
   F.sync = function (g) {
@@ -292,23 +332,29 @@
   F.draftExtra = function (g, ev) {
     const fl = g.fleet; if (!fl || !g.draft || !ev) return;
     const C = g.draftCompiled(); if (!C) return;
-    const byLine = routesOfLine(C), y = g.clock.y, have = C.routes.map(function () { return [0, 0]; });
+    const byLine = routesOfLine(C), y = g.clock.y, have = C.routes.map(function () { return [0, 0]; }), dirKmh = C.routes.map(function () { return [Infinity, Infinity]; });
     const idle = [], onSvc = new Set();   // onSvc：有列车跑在加开交路上的线路，全程交路可以不配车
     for (const t of fl.trains) {
       const rs = t.line && byLine.get(t.line);
       if (!rs) { idle.push(t); continue; }
       const pos = placeOf(C, rs, t); if (!pos) { idle.push(t); continue; }
       const rt = C.routes[pos.r];
-      if (t.cars <= rt.cars && !tooSlow(t, rt)) { have[pos.r][pos.d]++; if (rt.svc) onSvc.add(t.line); }
+      if (t.cars <= rt.cars && !tooSlow(t, rt)) { have[pos.r][pos.d]++; dirKmh[pos.r][pos.d] = Math.min(dirKmh[pos.r][pos.d], F.model(t.model).kmh); if (rt.svc) onSvc.add(t.line); }
     }
     const adds = []; let total = 0;
     C.routes.forEach(function (rt, r) {
       if (rt.svc || onSvc.has(rt.lineId)) return;   // 随线配车只补全程交路
       const mdl = F.recommend(g.mapId, y, rt.kmh);
       for (let d = 0; d < (rt.loop ? 2 : 1); d++) {
-        let short = F.floorNeed(rt) - have[r][d]; if (short <= 0) continue;
+        let minKmh = Math.min(dirKmh[r][d], mdl.kmh);
+        let cyc = CM.Metro.routeTiming(rt, minKmh).cycleSec;
+        let short = F.floorNeed(rt, cyc) - have[r][d]; if (short <= 0) continue;
         const use = [];
-        for (let i = idle.length - 1; i >= 0 && short > 0; i--) if (idle[i].cars <= rt.cars && !tooSlow(idle[i], rt)) { use.push(idle[i].id); idle.splice(i, 1); short--; }
+        for (let i = idle.length - 1; i >= 0 && short > 0; i--) if (idle[i].cars <= rt.cars && !tooSlow(idle[i], rt)) {
+          const um = F.model(idle[i].model).kmh;
+          if (um < minKmh) { minKmh = um; cyc = CM.Metro.routeTiming(rt, minKmh).cycleSec; short = F.floorNeed(rt, cyc) - have[r][d] - use.length; if (short <= 0) break; }
+          use.push(idle[i].id); idle.splice(i, 1); short--;
+        }
         const cars = Math.min(rt.cars, mdl.max), cost = short > 0 ? F.price(g, mdl, cars, y) * short : 0;
         adds.push({ line: rt.lineId, svc: F.svcId(rt, d), name: F.svcName(rt, d), use: use, buy: short, model: mdl.id, cars: cars, cost: cost });
         total += cost;
@@ -431,18 +477,18 @@
     const C = net.C, plan = F.plan(g, net), res = g.model.resultsFor('wd'), out = [];
     C.routes.forEach(function (rt, r) {
       if (rt.lineId !== lid) return;
-      const fp = plan && plan[r], re = net.rideEdge[r];
+      const fp = plan && plan[r], re = net.rideEdge[r], cyc = fp && fp.cycleSec ? fp.cycleSec : rt.cycleSec;
       for (let d = 0; d < (rt.loop ? 2 : 1); d++) {
         const per = [0, 1, 2, 3].map(function (p) {
           const P = res && res.per[p]; if (!P || !P.freq || P.freq.length !== net.R) return null;
           const f = P.freqDir && P.freqDir.length === 2 * net.R ? P.freqDir[2 * r + d] : P.freq[r], need = P.needDir && P.needDir.length === 2 * net.R ? P.needDir[2 * r + d] : f;
           let mx = 0; for (let q = 0; q < re.length; q++) if ((!rt.loop || (q & 1) === d) && P.load[re[q]] > mx) mx = P.load[re[q]];
           const cap = fp ? fp.cap : rt.cap;
-          return { f: f, need: need, run: Math.max(0, Math.ceil(f * rt.cycleSec / 3600 - 0.05)), needN: Math.max(0, Math.ceil(need * rt.cycleSec / 3600 - 0.05)), capH: f * cap, load: mx, lf: f > 0 ? mx / (f * cap) : (mx > 0 ? 9 : 0) };
+          return { f: f, need: need, run: Math.max(0, Math.ceil(f * cyc / 3600 - 0.05)), needN: Math.max(0, Math.ceil(need * cyc / 3600 - 0.05)), capH: f * cap, load: mx, lf: f > 0 ? mx / (f * cap) : (mx > 0 ? 9 : 0) };
         });
         const units = fp ? fp.units[d] : [];
         let peakNeed = 0; for (const x of per) if (x) peakNeed = Math.max(peakNeed, x.needN);
-        out.push({ r: r, d: d, rt: rt, id: F.svcId(rt, d), name: F.svcName(rt, d), avail: fp ? fp.avail[d] : 0, blocked: fp ? (rt.loop ? (d ? 0 : fp.blocked) : fp.blocked) : 0, units: units, per: per, cycleMin: rt.cycleSec / 60, maxCars: rt.cars, floor: F.floorNeed(rt), peakNeed: peakNeed, short: rt.svc && !(fp && fp.avail[d]) ? 0 : Math.max(0, peakNeed - (fp ? fp.avail[d] : 0)), svc: rt.svc || null, skipped: rt.skipped || 0, stops: rt.stIds.length, slow: fp ? (rt.loop && d ? 0 : fp.slow) : 0 });
+        out.push({ r: r, d: d, rt: rt, id: F.svcId(rt, d), name: F.svcName(rt, d), avail: fp ? fp.avail[d] : 0, blocked: fp ? (rt.loop ? (d ? 0 : fp.blocked) : fp.blocked) : 0, units: units, per: per, cycleMin: cyc / 60, maxCars: rt.cars, floor: fp ? fp.floor : F.floorNeed(rt), peakNeed: peakNeed, short: rt.svc && !(fp && fp.avail[d]) ? 0 : Math.max(0, peakNeed - (fp ? fp.avail[d] : 0)), svc: rt.svc || null, skipped: rt.skipped || 0, stops: rt.stIds.length, slow: fp ? (rt.loop && d ? 0 : fp.slow) : 0, maxKmh: fp ? fp.maxKmh : rt.kmh, capped: !!(fp && fp.capped), legSec: fp ? fp.legSec : rt.legSec });
       }
     });
     // 全程交路可以不配车：本线有列车跑在加开的交路上时不算缺车（每条线路至少有一个交路在运行即可）
@@ -611,8 +657,10 @@
       } }, String(x.kmh));
     }));
     const G = MM.speedGrade(L);
+    const info = g.fleet ? F.lineInfo(g, lid) : null;
+    const cap = info ? info.filter(function (x) { return x.capped; }).reduce(function (a, x) { return Math.min(a, x.maxKmh); }, Infinity) : Infinity;
     return h('div', { class: 'fo-speed' }, h('div', { class: 'fo-speed-h' }, h('b', { class: 'grow' }, '运行速度'), ctl, h('span', { class: 'tiny muted' }, 'km/h')),
-      h('div', { class: 'tiny muted' }, '最小转弯半径 ' + G.minR + ' m' + (isFinite(tight) ? ' · 本线最急处约 ' + Math.round(tight) + ' m' : '') + ' · 运营成本 ×' + G.ops.toFixed(2)));
+      h('div', { class: 'tiny muted' }, '最小转弯半径 ' + G.minR + ' m' + (isFinite(tight) ? ' · 本线最急处约 ' + Math.round(tight) + ' m' : '') + ' · 运营成本 ×' + G.ops.toFixed(2) + (isFinite(cap) ? ' · 受配属车型限制，实际最高 ' + cap + ' km/h' : '')));
   };
   // 新增或编辑运行交路：选类型、区间与停靠站，预览用时后保存
   UI.prototype.showServiceEditor = function (lid, id) {
@@ -774,7 +822,7 @@
   UI.prototype.showTrainShop = function (lid, svc, svcName, maxCars) {
     const lineKmh = lid ? CM.Metro.lineKmh(this.g().net.lines[lid]) : 80, fast = function (m) { return lineKmh <= 80 || m.kmh >= lineKmh; };   // 高于 80 km/h 的线路只能用足够快的车型
     const g = this.g(), self = this, y = g.clock.y, list = F.available(g.mapId, y).filter(fast), soon = F.upcoming(g.mapId, y).filter(fast), col = lineColor(g, lid);
-    let sel = list[0], cars = Math.min(maxCars, sel ? sel.max : 6), n = 1;
+    let sel = list[0], wantCars = [4, 6, 8].filter(function (c) { return c <= maxCars; }).pop() || 4, cars = Math.min(wantCars, sel ? sel.max : 6), n = 1;
     const gap = function () { if (!lid) return F.allocPlan(g).unmet; const s = (F.lineInfo(g, lid) || []).find(function (x) { return x.id === svc; }); return s ? s.short : 0; };
     const box = h('div');
     // 车型卡片：未开放的车型变灰、不能选，标出开放年份
@@ -782,10 +830,10 @@
       const kids = [h('span', { class: 'fo-pic', html: F.sideSVG(m, col, 168) }), h('b', null, F.nameOf(m)),
         lock ? h('span', { class: 'fo-lock' }, ic('lock', 12), h('span', null, m.from + ' 年开放'), h('span', null, '还有 ' + (m.from - y) + ' 年'))
           : h('span', { class: 'tiny muted' }, (m.maps ? '本市车型' : '通用车型') + ' · ' + m.from + (m.to < 9999 ? '–' + m.to : ' 年起')),
-        h('span', { class: 'tiny' }, '每节 ' + m.cap + ' 人 · ' + m.kmh + ' km/h · 运营成本 ×' + m.ops.toFixed(2)),
+        h('span', { class: 'tiny' }, '每节 ' + m.cap + ' 人 · 最长 ' + m.max + ' 节 · ' + m.kmh + ' km/h · 运营成本 ×' + m.ops.toFixed(2)),
         h('span', { class: 'tiny muted' }, F.descOf(m))];
       if (lock) return h('div', { class: 'fo-model locked' }, kids);
-      return h('button', { class: 'fo-model' + (m === sel ? ' on' : ''), onclick: function () { sel = m; cars = Math.min(maxCars, m.max, Math.max(cars, 4)); draw(); } }, kids);
+      return h('button', { class: 'fo-model' + (m === sel ? ' on' : ''), onclick: function () { sel = m; cars = Math.min(maxCars, m.max, wantCars); draw(); } }, kids);
     };
     const draw = function () {
       box.replaceChildren();
@@ -798,6 +846,7 @@
       box.appendChild(grid);
       if (!sel) { box.appendChild(h('div', { class: 'note' }, '这一年没有可以购买的车型。')); return; }
       const opts = [4, 6, 8].filter(function (c) { return c <= Math.min(maxCars, sel.max); });
+      const shown = [4, 6, 8].filter(function (c) { return c <= maxCars; });
       if (opts.indexOf(cars) < 0) cars = opts[opts.length - 1] || 4;
       const each = F.price(g, sel, cars, y), totEl = h('b', null, U.fmtMoney(each * n));
       // 买得起的最多列数（资金不限时不提示）
@@ -807,7 +856,10 @@
       totEl.classList.toggle('bad', n > afford);
       const need = gap();
       box.appendChild(h('div', { class: 'fo-buy' },
-        h('div', null, h('small', null, '编组'), h('div', { class: 'seg-ctl sm' }, opts.map(function (c) { return h('button', { class: c === cars ? 'on' : '', 'data-silent': '1', onclick: function () { cars = c; draw(); } }, c + ' 节'); }))),
+        h('div', null, h('small', null, '编组'), h('div', { class: 'seg-ctl sm' }, shown.map(function (c) {
+          const over = c > sel.max;
+          return h('button', { class: !over && c === cars ? 'on' : '', disabled: over ? true : null, 'data-tip': over ? '该车型最长 ' + sel.max + ' 节' : null, 'data-silent': '1', onclick: function () { if (over) return; cars = wantCars = c; draw(); } }, c + ' 节');
+        })), sel.max < maxCars ? h('small', { class: 'muted', style: { marginTop: '4px', marginBottom: '0' } }, '该车型最长 ' + sel.max + ' 节') : null),
         h('div', null, h('small', null, '数量（列）'), q.el, h('div', { class: 'fo-presets' },
           h('button', { class: 'btn xs ghost', onclick: function () { q.set(n + 5); } }, '+5'), h('button', { class: 'btn xs ghost', onclick: function () { q.set(n + 10); } }, '+10'),
           need > 0 ? h('button', { class: 'btn xs ghost', 'data-tip': lid ? '这个交路高峰还差的列车数' : '全网分配完闲置列车后还差的列车数', onclick: function () { q.set(need); } }, '补足缺口 ' + need) : null,
@@ -897,7 +949,7 @@
       const on = m.from <= y;
       ml.appendChild(h('div', { class: 'fo-unit' + (on ? '' : ' locked') },
         h('span', { class: 'fo-pic', html: F.sideSVG(m, '#2f6fa8', 60) }),
-        h('div', { class: 'grow' }, h('b', null, F.nameOf(m)), h('small', null, '每节 ' + m.cap + ' 人 · 运营成本 ×' + m.ops.toFixed(2))),
+        h('div', { class: 'grow' }, h('b', null, F.nameOf(m)), h('small', null, '每节 ' + m.cap + ' 人 · 最长 ' + m.max + ' 节 · 运营成本 ×' + m.ops.toFixed(2))),
         on ? h('small', { class: 'good fo-st' }, '在售') : h('span', { class: 'fo-lock fo-st' }, ic('lock', 12), m.from + ' 年开放')));
     }
     el.appendChild(h('div', { class: 'fl-h', style: { marginTop: '12px' } }, '车型一览'));

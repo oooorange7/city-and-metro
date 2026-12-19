@@ -1,0 +1,7 @@
+.gradle/
+.tmp/
+build/
+app/build/
+app/src/main/assets/game/
+local.properties
+signing/

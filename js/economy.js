@@ -998,6 +998,7 @@
     relaxed = Tasks.relaxNewYorkTask(t, g) || relaxed;
     if (Tasks.relaxLondonTask) relaxed = Tasks.relaxLondonTask(t, g) || relaxed;
     if (Tasks.repairTaskBudgets) relaxed = Tasks.repairTaskBudgets(t, g) || relaxed;
+    if (Tasks.repairOptionalRewards) relaxed = Tasks.repairOptionalRewards(t, g) || relaxed;
     if (g && !['done', 'failed', 'withdrawn'].includes(t.status) && !t.interchangeRevision && Tasks.hasInterchangeGoal(t)) {
       t.interchangeRevision = 1; delete t.progress; delete t.evaluatedYM;
       t.definitionNote = (t.definitionNote ? t.definitionNote + '；' : '') + '换乘目标已计入已建站内通道连接的站群，同一站群只计一处。';
@@ -1755,6 +1756,36 @@
     if (changed) { delete t.progress; delete t.evaluatedYM; t.budgetPrecisionRevision = 1; t.definitionNote = (t.definitionNote ? t.definitionNote + '；' : '') + '任务预算已按本城币值精度修复，原奖励与期限保留。'; }
     return changed;
   };
+  // 修复旧版可选挑战把基础月拨款重复乘以 rewardScale 导致的奖励异常（仅修复进行中或待选任务，已结算记录不动；幂等）
+  Tasks.repairOptionalRewards = function (t, g) {
+    if (!g || !t || (t.kind !== 'offer' && t.kind !== 'opt') || ['done', 'failed', 'withdrawn'].includes(t.status) || t.optRewardRevision >= 1) return false;
+    const scale = CFG.economy.rewardScale || 1;
+    if (!(t.reward > 0) || !(scale > 0) || Math.abs(scale - 1) < 1e-6) return false;
+    let mult = 0;
+    if (t.scenario) {
+      const s0 = (D.scenarios || []).find(function (x) { return x.id === t.scenario; });
+      const s = s0 ? Tasks.withPlan(g, s0) : null;
+      mult = (s && s.rewardMonths) || 3;
+    } else if (t.type === 'lineCrowd') mult = 2;
+    else if (t.type === 'lineCars') mult = 1.5;
+    else if (t.type === 'fiscal') mult = 3;
+    else if (t.type === 'lineEff') mult = 2;
+    if (!(mult > 0)) return false;
+    const at = t.offeredAt || t.issuedAt || [g.clock.y, g.clock.m];
+    const expected = mult * g.econ.grantQuota(at[0], at[1] || 1);
+    if (!(expected > 0)) return false;
+    const buggy = expected * scale;
+    const dBuggy = Math.abs(Math.log(t.reward / buggy));
+    const dExpected = Math.abs(Math.log(t.reward / expected));
+    if (dBuggy < dExpected && dBuggy < 0.7) {
+      t.reward = t.reward / scale;
+      t.optRewardRevision = 1;
+      t.definitionNote = (t.definitionNote ? t.definitionNote + '；' : '') + '可选挑战奖励已按本城月拨款口径修复。';
+      return true;
+    }
+    t.optRewardRevision = 1;
+    return false;
+  };
   Tasks.estimateLink = function (g, anchors, year) {
     const y = year == null ? g.clock.y : year, ci = g.econ.costIndex(y), city = g.city, Cst = CFG.cost;
     let km = 0, waterKm = 0;
@@ -1767,7 +1798,7 @@
   };
   Tasks.prototype.offerCands = function (g) {
     const out = [], ym = g.ym(), y = g.clock.y, self = this, cool = this.cool || (this.cool = {});
-    const gm = g.econ.grantQuota(y, g.clock.m) * (CFG.economy.rewardScale || 1);   // 奖励按本城当年的基础月拨款折算（各城货币与年代一致）
+    const gm = g.econ.grantQuota(y, g.clock.m);   // 基础月拨款已使用本城货币，不再重复乘 rewardScale
     const free = function (key) { return !(cool['opt:' + key] > ym) && !self.active.some(function (t) { return t.coolKey === 'opt:' + key; }) && !(self.offers || []).some(function (o) { return o.coolKey === 'opt:' + key; }); };
     // 城市策略难题（D.scenarios）：在年份窗口内各提出一次
     let gate;
@@ -1811,17 +1842,18 @@
     const top = crowd[0];
     const crowdFree = !(cool.crowd > ym) && !self.active.some(function (t) { return t.type === 'stationCrowd' || t.type === 'lineCrowd'; }) && !(self.offers || []).some(function (o) { return o.type === 'lineCrowd'; });   // 同动态任务：明显过载才提出，全局冷却 3 年
     if (top && top.lf > 1.2 && crowdFree && free('crowd:' + top.lid)) {
-      const L = g.net.lines[top.lid], S = g.model.net.C.stations, a = S[top.a], b = S[top.b];
+      const L = g.net.lines[top.lid], S = g.model.net.C.stations, a = S[top.a], b = S[top.b], comm = !!(CM.Community && CM.Community.enabled(g));
       out.push({ type: 'lineCrowd', line: top.lid, start: top.lf, target: 1, sustain: 3, coolKey: 'opt:crowd:' + top.lid, months: 24, reward: 2 * gm, theme: Tasks.THEME.lineCrowd,
         title: '疏解「' + L.name + '」最拥挤区段', desc: L.name + ' 的「' + (a ? a.name : '') + '—' + (b ? b.name : '') + '」早高峰满载率已达 ' + U.fmtPct(top.lf, 0) + '，列车已挤不下。不修新线也可以：把它降到 100% 以下并保持 3 个月。',
-        tips: ['升级沿线最小的车站，列车就能加长编组', '在拥挤区段两端做换乘，引导乘客换到平行线路', '把支线拆成独立线路或减少共线，空出班次'] });
+        tips: [comm ? '加长沿线最短的站台，列车就能加长编组' : '升级沿线最小的车站，列车就能加长编组', '在拥挤区段两端做换乘，引导乘客换到平行线路', '把支线拆成独立线路或减少共线，空出班次'] });
     }
     const tight = crowd.find(function (x) { return x.lf > 1 && x.cars < 8 && free('cars:' + x.lid); });
     if (tight) {
-      const L = g.net.lines[tight.lid];
+      const L = g.net.lines[tight.lid], comm = !!(CM.Community && CM.Community.enabled(g));
       out.push({ type: 'lineCars', line: tight.lid, start: tight.cars, target: 8, coolKey: 'opt:cars:' + tight.lid, months: 24, reward: 1.5 * gm, theme: Tasks.THEME.lineCars,
-        title: '把「' + L.name + '」扩容到 8 节编组', desc: L.name + ' 早高峰满载率 ' + U.fmtPct(tight.lf, 0) + '，但列车只有 ' + tight.cars + ' 节——编组受沿线最小车站限制。把沿线车站都升级为大型站，让列车加长到 8 节。',
-        tips: ['在线路详情的车站列表里找出小型、中型车站', '升级车站进入草案，按差价计费', '客流不大的车站也要升级，否则整条线的编组被它卡住'] });
+        title: '把「' + L.name + '」扩容到 8 节编组',
+        desc: comm ? (L.name + ' 早高峰满载率 ' + U.fmtPct(tight.lf, 0) + '，但列车只有 ' + tight.cars + ' 节——编组受沿线最短站台限制。把沿线站台都加长到 8 节（不必升级站厅规模），让列车加长到 8 节。') : (L.name + ' 早高峰满载率 ' + U.fmtPct(tight.lf, 0) + '，但列车只有 ' + tight.cars + ' 节——编组受沿线最小车站限制。把沿线车站都升级为大型站，让列车加长到 8 节。'),
+        tips: comm ? ['在线路详情或车站建设页找出 4 节、6 节站台', '站台长度与站厅规模独立，单独加长站台更省钱', '客流不大的车站也要加长站台，否则整条线的编组被它卡住'] : ['在线路详情的车站列表里找出小型、中型车站', '升级车站进入草案，按差价计费', '客流不大的车站也要升级，否则整条线的编组被它卡住'] });
     }
     if (g.econ.mode === 'challenge' && free('fiscal')) {
       const last = g.econ.ledger[g.econ.ledger.length - 1], rec = last && last.ops > 0 ? last.fare / last.ops : 1, km = CM.Milestones ? CM.Milestones.netInfo(g).km : 0;
@@ -1864,7 +1896,7 @@
     const cands = this.offerCands(g); if (!cands.length) return out;
     // 城市策略难题优先，其余按出现顺序（越靠前越紧迫）
     const c = cands.find(function (x) { return x.scenario; }) || cands[0];
-    const o = Object.assign({ id: 'o' + (this.seq++), kind: 'offer', offeredAt: [g.clock.y, g.clock.m], expiresYM: ym + O.life }, c);
+    const o = Object.assign({ id: 'o' + (this.seq++), kind: 'offer', offeredAt: [g.clock.y, g.clock.m], expiresYM: ym + O.life, optRewardRevision: 1 }, c);
     if (o.scenario) this.issued['sc:' + o.scenario] = 1;
     if (o.type === 'lineCrowd') { this.cool = this.cool || {}; this.cool.crowd = ym + 36; }
     this.offers.push(o); this.nextOffer = ym + O.every;

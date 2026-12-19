@@ -14,6 +14,8 @@ let window, store, closeRequested = false, closeAllowed = false;
 
 fs.mkdirSync(sessionFolder, { recursive: true });
 app.setPath('userData', sessionFolder);
+app.commandLine.appendSwitch('force_high_performance_gpu');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
 protocol.registerSchemesAsPrivileged([{ scheme: 'metro', privileges: {
   standard: true, secure: true, supportFetchAPI: true, corsEnabled: true,
 } }]);

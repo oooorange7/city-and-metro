@@ -1,0 +1,60 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.oooorange.metrogame"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId "com.oooorange.metrogame"
+        minSdk 24
+        targetSdk 36
+        versionCode 27100
+        versionName "2.7.0-community.1.0.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        if (System.getenv('METRO_SIGNING_STORE_FILE')) {
+            localRelease {
+                storeFile file(System.getenv('METRO_SIGNING_STORE_FILE'))
+                storePassword System.getenv('METRO_SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('METRO_SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('METRO_SIGNING_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+        }
+        release {
+            debuggable false
+            minifyEnabled false
+            if (System.getenv('METRO_SIGNING_STORE_FILE')) {
+                signingConfig signingConfigs.localRelease
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = false
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.core:core:1.17.0'
+    implementation 'androidx.activity:activity:1.11.0'
+    implementation 'androidx.webkit:webkit:1.14.0'
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -109,7 +109,7 @@
   // ---------------- 地面块后台线程（v2.6 性能，见 tile-worker.js） ----------------
   // 地面块与总览图在独立线程绘制，主线程只贴图。线程按城市版本同步数据（只在真正要画新块时才同步，跳月期间没有开销）；
   // 线程不可用或出错时退回主线程的分帧绘制（groundChunkGen），画面结果相同
-  const GEO_FILES = { gz: 1, hz: 1, hk: 1, tk: 1, tp: 1, pa: 1, wh: 1, sh: 1, bj: 1, gz2:1, sh2:1, wlmq:1, ld: 1, sz: 1 };
+  const GEO_FILES = { gz: 1, hz: 1, hk: 1, tk: 1, tp: 1, pa: 1, wh: 1, sh: 1, bj: 1, gz2: 1, sh2: 1, wlmq: 1, ld: 1, sz: 1, sg: 1, ny: 1, sy: 1, nj: 1, mi: 1, tj: 1, cq: 1, cd: 1, gf: 1 };
   function TilePool(R) { this.R = R; this.list = null; this.off = false; this.pending = new Map(); this.ep = 0; this.sent = {}; this.geo = null; this.ovBusy = false; this.ovAt = -1e9; }
   TilePool.prototype.ready = function () {
     if (this.off) return false;
@@ -1281,6 +1281,17 @@
         if (lm.style === 'zoo') for (const [a, b] of [[-0.55, -0.45], [-0.55, 0.35], [-0.05, -0.55]]) poly(ngon(hw * a, hd * b, hw * 0.2, 7, 0.3, hd * 0.2), N ? '#3c4a38' : '#dfe6c9');
         else poly(ngon(-hw * 0.35, -hd * 0.25, 12, 6), bld);
         break;
+      case 'terminal': {   // 真实航站楼平面（v3.1）：按 terminals.js 的构件画主楼、指廊、圆楼与弧形楼，登机廊桥与机位上的客机
+        const fillB = bld, tp = function (pts) { poly(pts.map(function (p) { return T(p[0], p[1]); }), fillB); };
+        for (const p of lm.parts || []) { const o = CM.TerminalOutline(p); if (o) tp(o); }
+        const pl = N ? '#9aa6b4' : '#ffffff';
+        ctx.save(); ctx.fillStyle = pl;
+        const plane = function (u, v, a, L) { const c = Math.cos(a), s = Math.sin(a), P = function (p, q) { return T(u + p * c - q * s, v + p * s + q * c); };
+          poly([P(L * 0.5, 0), P(L * 0.1, L * 0.05), P(-L * 0.18, L * 0.48), P(-L * 0.26, L * 0.48), P(-L * 0.12, L * 0.05), P(-L * 0.42, L * 0.05), P(-L * 0.5, L * 0.18), P(-L * 0.52, 0), P(-L * 0.5, -L * 0.18), P(-L * 0.42, -L * 0.05), P(-L * 0.12, -L * 0.05), P(-L * 0.26, -L * 0.48), P(-L * 0.18, -L * 0.48), P(L * 0.1, -L * 0.05)], pl, false); };
+        for (const s of CM.TerminalStands(lm.parts || [])) { const ex = s[0], ez = s[1], nx = s[2], nz = s[3]; if (s[5]) poly([T(ex - nz * 1.8, ez + nx * 1.8), T(ex - nz * 1.8 + nx * 26, ez + nx * 1.8 + nz * 26), T(ex + nz * 1.8 + nx * 26, ez - nx * 1.8 + nz * 26), T(ex + nz * 1.8, ez - nx * 1.8)], N ? '#55606e' : '#c4cad2', false); const off = s[5] ? s[4] / 2 + 30 : s[4] / 2 + 14; plane(ex + nx * off, ez + nz * off, Math.atan2(-nz, -nx), s[4]); }
+        ctx.restore();
+        break;
+      }
       case 'airport': {   // 机场平面（v2.2）：停机坪、航站楼、廊桥与停机位上的客机；+v 朝跑道
         const TT = (lm.T || 400) / 2, zf = -hd + 64, ap = N ? '#2c3540' : '#d9dfe5', pl = N ? '#9aa6b4' : '#ffffff';
         rect(-hw, -hd + 8, hw, hd, ap, false); rect(-hw * 1.05, hd, hw * 1.05, hd + 42, ap, false);
@@ -1545,7 +1556,8 @@
   // 建筑体量：两个立面 + 顶面（或坡屋顶）；按年代风格加窗带、玻璃竖条、檐口；高楼带高光；夜间少量暖色窗光与商业霓虹
   Renderer.prototype.isoBox = function (ctx, pj, i, j, b, c, k, s) {
     const signature = s >= 16 && this.signatureOf(this.bldStyle(c, k, b[4]), b[4], c, k);
-    if (signature) return this.drawSignature(ctx, pj, i, j, b, signature, s);
+    const dark = !!this._blackout?.[c];
+    if (signature) return this.drawSignature(ctx, pj, i, j, b, signature, s, dark);
     const h = b[4] * EX, mh = b[4];
     const A = [i + b[0], j + b[1]], B = [i + b[2], j + b[1]], C = [i + b[2], j + b[3]], Dd = [i + b[0], j + b[3]];
     const Bb = pj(B[0], B[1], 0), Cb = pj(C[0], C[1], 0), Db = pj(Dd[0], Dd[1], 0);
@@ -1603,7 +1615,7 @@
       }
     }
     // 商业招牌：按地区年代出现。夜间为霓虹（老式楼宇为竖向招牌），白天高楼屋顶有广告牌
-    if (b[5] === LU.COM && mh >= 15 && s >= 16 && (this.styleYear || 0) >= NEON_YEAR[rk] && U.hash2(c, k, 33) < (NEON_P[rk] || 0.7)) {
+    if (!dark && b[5] === LU.COM && mh >= 15 && s >= 16 && (this.styleYear || 0) >= NEON_YEAR[rk] && U.hash2(c, k, 33) < (NEON_P[rk] || 0.7)) {
       const col = NEON_COL[Math.floor(U.hash2(c, k, 34) * NEON_COL.length)];
       const p = function (t, hh) { return pj(Dd[0] + (C[0] - Dd[0]) * t, Dd[1] + (C[1] - Dd[1]) * t, hh); };
       if (TH.night) {
@@ -1617,7 +1629,7 @@
       }
     }
     // 夜景：少量亮窗（传统低层更少）
-    if (TH.night && s >= 16 && b[4] >= 10) {
+    if (TH.night && !dark && s >= 16 && b[4] >= 10) {
       const rows = Math.min(7, Math.floor(b[4] / 14) + 1), lit = st === 'old' ? 0.3 : 0.45;
       ctx.fillStyle = 'rgba(255,214,140,0.85)';
       for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++) {
@@ -2202,6 +2214,16 @@
           glowFace(-hu + 8, hv + sd * 14, hu - 8, hv + sd * 14, 1.5, 10.5, 'rgba(255,214,150,0.6)');
         }]);
         ordered(parts);
+        break;
+      }
+      case 'terminal': {
+        for (const part of lm.parts || []) {
+          const shape = CM.TerminalOutline(part);
+          if (shape) fillPts(ctx, shape.map(function (p) {
+            const a = (lm.rot || 0) * Math.PI / 180, x = p[0] / CFG.CELL_M, y = p[1] / CFG.CELL_M;
+            return pj(lm.x + x * Math.cos(a) - y * Math.sin(a), lm.y + x * Math.sin(a) + y * Math.cos(a), 0);
+          }), this.themeName === 'dark' ? '#586574' : '#d6dee8');
+        }
         break;
       }
       case 'airport': { // 机场（附加模型）：放在地面图的停机坪上——与跑道平行的航站楼、登机廊桥与停机位上的客机、塔台；+v 一侧朝向跑道
@@ -2928,6 +2950,12 @@
     const bAlpha = this.bFade * (1 - under) * (1 - this.layerFade);
     const agentAlpha = (1 - under) * (1 - this.layerFade);
     if (bAlpha > 0.01 && lvl) {
+      const blackout = TH.night && !g.preview ? CM.EventFx?.blackoutMask(g) : null;
+      if (this._blackout !== blackout) {
+        this._blackout = blackout;
+        this.cancelIsoJob();
+        this.iso.forEach((block, key) => { if (key[0] === 'i') block.stale = true; });
+      }
       const ilvl = lvl;
       const C = this.isoChunkGeom(ilvl);
       const ci0 = Math.max(0, Math.floor(wx0 / C) - 1), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(wx1 / C) + 1);
@@ -2980,6 +3008,7 @@
     } else if (agents && agentAlpha > 0) {
       agents.drawAll(ctx, this, agentAlpha);
     }
+    CM.EventFx?.draw(this, ctx, agentAlpha);
     if (z >= 16 && agentAlpha > 0.3 && !g.preview && this.agentsOn) this.drawCranes(ctx, agentAlpha);
     // ---- 图层（线状） ----
     if (this.layer === 'cong') this.drawCongestion(ctx);
@@ -3091,13 +3120,20 @@
   // 塔吊（城市成长）：近 18 个月新开发或明显加高的街区立起塔吊，吊臂随游戏时间缓慢转动（暂停时静止）；
   // 视野内最多 40 台，远景不画，不缓存也不进入存档
   Renderer.prototype.drawCranes = function (ctx, alpha) {
-    const g = this.game, sites = g.city.sites;
-    if (!sites || !sites.size || !g.ym) return;
+    const g = this.game;
+    if (!g.ym) return;
+    const recovery = new Map((CM.EventFx?.craneSites(g) || []).map(({ c, fade }) => [c, fade]));
+    if (!g.city.sites?.size && !recovery.size) return;
     const now = g.ym(), v = this.view, W = g.city.W, vt = CM.agents ? CM.agents.vt : 0, a0 = {}, a1 = {}, a2 = {}, a3 = {};
+    const sites = recovery.size ? new Map(g.city.sites) : g.city.sites;
+    for (const c of recovery.keys()) if (!sites.has(c)) sites.set(c, now);
     let n = 0;
     ctx.lineCap = 'round';
     for (const [c, m0] of sites) {
-      const age = now - m0; if (age < 0 || age > 18 || U.hash2(c, 9, 41) > 0.4) continue;   // 约四成工地立塔吊，避免快速发展期满城塔吊
+      const age = now - m0;
+      const growth = age >= 0 && age <= 18 && U.hash2(c, 9, 41) <= 0.4 ? Math.min(1, (18 - age) / 3) : 0;
+      const fade = Math.max(growth, recovery.get(c) || 0);
+      if (!fade) continue;
       const i = c % W, j = (c / W) | 0, x = i + 0.3 + 0.4 * U.hash2(c, 1, 41), y = j + 0.3 + 0.4 * U.hash2(c, 2, 41);
       if (x < v.x0 || x > v.x1 || y < v.y0 || y > v.y1) continue;
       if (++n > 40) break;
@@ -3106,7 +3142,7 @@
       const a = vt * 0.0035 + U.hash2(c, 3, 41) * 6.28, jl = 0.2, cl = 0.07;
       const hookAt = 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(vt * 0.002 + c));
       const j1 = this.P(x + Math.cos(a) * jl, y + Math.sin(a) * jl, hTop, a2), j2 = this.P(x - Math.cos(a) * cl, y - Math.sin(a) * cl, hTop, a3);
-      ctx.globalAlpha = Math.min(1, (18 - age) / 3) * alpha;
+      ctx.globalAlpha = fade * alpha;
       ctx.strokeStyle = TH.night ? '#a07a2a' : '#e2a72e'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(tp.x, tp.y); ctx.moveTo(j2.x, j2.y); ctx.lineTo(j1.x, j1.y); ctx.stroke();
       const hx = tp.x + (j1.x - tp.x) * hookAt, hy = tp.y + (j1.y - tp.y) * hookAt, drop = Math.max(2, (base.y - tp.y) * 0.5);
@@ -5128,6 +5164,21 @@
       for (const p of hl.ways) for (let q = 0; q < p.length; q += 2) { this.P(p[q], p[q + 1], 0, tmp); if (q) ctx.lineTo(tmp.x, tmp.y); else ctx.moveTo(tmp.x, tmp.y); }
       ctx.strokeStyle = U.rgb(col, 0.25 + 0.2 * pulse); ctx.lineWidth = 14; ctx.stroke();
       outline(4);
+    } else if (hl.kind === 'trip') {
+      // 行程（v3.4 地铁圈的导航与市民故事）：乘车段为线路色粗线，步行与站外换乘为虚线，开车为灰蓝线；起终点为带字的标记
+      for (const L of hl.legs) {
+        path(L.pts);
+        if (L.k === 'ride') { ctx.setLineDash([]); ctx.strokeStyle = TH.halo; ctx.lineWidth = 11; ctx.stroke(); ctx.strokeStyle = L.color; ctx.lineWidth = 7; ctx.stroke(); }
+        else if (L.k === 'car') { ctx.setLineDash([]); ctx.strokeStyle = TH.halo; ctx.lineWidth = 8; ctx.stroke(); ctx.strokeStyle = U.rgb([96, 120, 156], 0.9); ctx.lineWidth = 4.5; ctx.stroke(); }
+        else { ctx.setLineDash([7, 6]); ctx.lineDashOffset = -age * 14; ctx.strokeStyle = TH.halo; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = TH.night ? '#e2e8f0' : '#334155'; ctx.lineWidth = 3; ctx.stroke(); ctx.setLineDash([]); }
+      }
+      for (const pn of hl.pins || []) {
+        const p = this.P(pn.x, pn.y, 0, tmp), x = p.x, y = p.y;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x - 11, y - 15, x - 11, y - 29, x, y - 29); ctx.bezierCurveTo(x + 11, y - 29, x + 11, y - 15, x, y);
+        ctx.fillStyle = pn.color || U.rgb(col, 1); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = '700 12px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(pn.ch || '', x, y - 19.5);
+        if (pn.label) { ctx.font = '600 12.5px ' + FONT; ctx.textAlign = 'left'; ctx.lineWidth = 3.5; ctx.strokeStyle = TH.halo; ctx.strokeText(pn.label, x + 14, y - 19); ctx.fillStyle = TH.night ? '#f1f5f9' : '#1a202c'; ctx.fillText(pn.label, x + 14, y - 19); }
+      }
     }
     // 名称标签
     if (hl.label) {
@@ -5349,7 +5400,7 @@
         const cx = f.x, cy = f.y;
         if (cx < v.x0 || cx > v.x1 || cy < v.y0 || cy > v.y1) continue;
         const p = this.P(cx, cy, 0);
-        const text = '🔒 ' + rg.name.replace(/（.*）/, '') + ' · ' + (f.year ? '参考 ' + f.year + ' 年开放' : (rg.lockNote || '不开放'));
+        const text = '🔒 ' + rg.name.replace(/（.*）/, '') + ' · ' + (f.year ? '参考 ' + f.year + ' 年开放' : (rg.passOnly ? '可穿过，不能设站' : (rg.lockNote || '不开放')));
         const w = this.textW(TYPE.meta, text);
         // 靠近地图边缘的区域：标签整体收进地图范围，不越出边界
         const xl = this.P(0, cy, 0).x + w / 2 + 6, xr = this.P(CFG.W, cy, 0).x - w / 2 - 6;

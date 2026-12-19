@@ -60,6 +60,7 @@
     this.save = { state: 'none', at: null, msg: '' };
     this._manualSaves = new Set();
     this._celebrationQueue = []; this._celebrationActive = null;
+    this._todoCnt = null; this._noteLog = [];
     this.lastTick = 0; this.lastSlow = 0;
     this.buildChrome();
     const self = this;
@@ -740,8 +741,10 @@
     if (c.sat.ico !== sk) { c.sat.ico = sk; c.sat.badge.className = 'badge ' + (sk === 'smile' ? 'b-green' : (sk === 'meh' ? 'b-orange' : 'b-red')); c.sat.badge.innerHTML = ''; c.sat.badge.appendChild(ic(sk)); }
     if (CM.Voices && this.updateSatDock) this.updateSatDock(g);
     if (this.tickOps) this.tickOps(g);
-    const n = g.tasks.active.length;
+    const todo = CM.Todo && !g.tutorial ? CM.Todo.count(g, this) : { n: 0, urgent: false };
+    const n = todo.n || g.tasks.active.length;
     this.taskCnt.textContent = n; this.taskCnt.style.display = n ? '' : 'none';
+    this.taskCnt.dataset.level = todo.n ? (todo.urgent ? 'urgent' : 'warn') : 'active';
     const s = this.save;
     this.hbtns.menu.classList.toggle('warn-dot', s.state === 'error');
     // 存档状态：保存中在菜单按钮上显示脉动小点；悬停提示注明是否已保存
@@ -971,8 +974,15 @@
   // ======================== 提示 ========================
   const TOAST = { good: ['check', 'b-green'], bad: ['error', 'b-red'], info: ['info', 'b-blue'], warn: ['warn', 'b-orange'], money: ['coin', 'b-gold'], task: ['flag', 'b-violet'] };
   // act：可选的操作按钮 { label, fn }（如「查看报告」）；有操作的提示停留更久
+  UI.prototype.clearToasts = function () {
+    this._noteLog = [];
+    if (this.toasts) this.toasts.replaceChildren();
+  };
   UI.prototype.toast = function (text, kind, act) {
     const k = TOAST[kind] || TOAST.info;
+    const log = this._noteLog || (this._noteLog = []);
+    log.push({ text: text, kind: kind || 'info', t: Date.now() });
+    if (log.length > 30) log.shift();
     const life = act ? 6500 : (kind === 'bad' ? 4500 : 3400);
     const close = function () { if (t.classList.contains('out')) return; t.classList.add('out'); setTimeout(function () { t.remove(); }, 320); };
     const t = h('div', { class: 'toast t-' + (kind || 'info') + (act ? ' has-act' : ''), onclick: close }, h('span', { class: 'badge ' + k[1] }, ic(k[0])), h('span', { class: 'tx' }, text),
@@ -1115,6 +1125,7 @@
     this.closeSearch(); snd('open'); CM.NetMap.open(this);
   };
   UI.prototype.jump = function (n) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     this.closeTimeOptions();
     const g = this.g(); if (!g) return;
     if (g.econ.failed) { this.showFailure(g.econ.failed); return; }
@@ -1745,8 +1756,9 @@
     }
     else if (key === 'tasks') {
       if (open && top.kind === 'tasks') { this.closePanel(); return; }
-      this.taskTab = this.g().tutorial ? 'active' : 'todo';
-      this.openPage('tasks', this.taskTab, { root: true });
+      const tab = !this.g().tutorial && CM.Todo && CM.Todo.count(this.g(), this).n ? 'todo' : 'active';
+      this.taskTab = tab;
+      this.openPage('tasks', tab, { root: true });
     }
     else if (key === 'save') this.openPage('saves', null, { toggle: true, root: true });
     else this.openPage('metric', key, { toggle: true, root: true });
@@ -1754,6 +1766,7 @@
   UI.prototype.openPage = function (kind, id, opts) {
     opts = opts || {};
     if (kind === 'finance' && id === 'fare') { this.openOpsApp('fare'); return; }
+    if (kind === 'takeover') { this.openOpsApp('takeover', id); return; }
     // 居民满意度详情（v2.3）融入「地铁圈」App 的满意度视图，不再从右侧面板打开
     if (kind === 'metric' && id === 'sat' && this.openVoicesApp) { this.openVoicesApp('sat'); return; }
     const top = this.stack[this.stack.length - 1];
@@ -1933,26 +1946,37 @@
   };
   // ---------------- 多选（批量修改） ----------------
   UI.prototype.setMulti = function (sel) {
-    this.multi = { stations: new Set(sel.stations || []), segs: new Set(sel.segs || []) };
+    this.multi = { stations: new Set(sel.stations || []), segs: new Set(sel.segs || []), line: sel.line || null };
     this.pruneMulti();
     if (this.multi) this.openPage('multi', null, { replaceTop: this.topIs(['station', 'line', 'road', 'zone', 'facility', 'multi']) });
   };
   UI.prototype.toggleMulti = function (kind, id) {
     if (!this.multi) {
-      this.multi = { stations: new Set(), segs: new Set() };
+      this.multi = { stations: new Set(), segs: new Set(), line: null };
       // 已选中的单个对象作为多选的第一项（拆除工具除外：只拆玩家这次点到的）
       const s = this.tools && this.tools.tool === 'demolish' ? null : this.selection;
       if (s && s.kind === 'station') this.multi.stations.add(s.id);
       if (s && s.kind === 'seg') this.multi.segs.add(s.id);
     }
     const set = kind === 'station' ? this.multi.stations : this.multi.segs;
-    if (set.has(id)) set.delete(id); else set.add(id);
+    if (set.has(id)) set.delete(id);
+    else {
+      if (kind === 'station' && this.multi.line) {
+        const g = this.g(), net = g && (g.draft ? g.draft.net : g.net);
+        if (!net || !M.stationLines(net, id).includes(this.multi.line)) this.multi.line = null;
+      }
+      set.add(id);
+    }
     snd('soft');
     this.showMulti();
   };
   // 框选：把一批对象加入多选
   UI.prototype.addMulti = function (stations, segs) {
-    if (!this.multi) this.multi = { stations: new Set(), segs: new Set() };
+    if (!this.multi) this.multi = { stations: new Set(), segs: new Set(), line: null };
+    if (this.multi.line && stations && stations.length) {
+      const g = this.g(), net = g && (g.draft ? g.draft.net : g.net);
+      if (!net || stations.some(function (id) { return !M.stationLines(net, id).includes(this.multi.line); }, this)) this.multi.line = null;
+    }
     for (const id of stations) this.multi.stations.add(id);
     for (const id of segs) this.multi.segs.add(id);
     snd('soft');
@@ -1968,6 +1992,7 @@
     const net = g.draft ? g.draft.net : g.net;
     mu.stations.forEach(function (id) { if (!net.stations[id]) mu.stations.delete(id); });
     mu.segs.forEach(function (id) { if (!net.segments[id]) mu.segs.delete(id); });
+    if (mu.line && !net.lines[mu.line]) mu.line = null;
     if (!mu.stations.size && !mu.segs.size) { this.multi = null; if (this.topIs(['multi'])) this.back(); this.renderToolOpts(); }
   };
   UI.prototype.clearMulti = function () { this.multi = null; if (this.topIs(['multi'])) this.back(); this.renderToolOpts(); };
@@ -2316,6 +2341,7 @@
     if (this._searchClose) { window.removeEventListener('pointerdown', this._searchClose, true); this._searchClose = null; }
   };
   UI.prototype.openScreen = function (card, onEsc, cls, tr) {
+    if (document.activeElement && document.activeElement.blur && !this.screen.contains(document.activeElement)) document.activeElement.blur();
     this.toggleLayerPanel(false);
     if (this.tools) { this.tools.keys.clear(); this.tools.keyMods = {}; }
     this.closeMenu(); this.closeSearch(); this.closeLinePicker();
@@ -2345,7 +2371,11 @@
     if (!/\bld-screen\b/.test(cls || '')) { this._ld = null; this.stageBg(null); }
     this.screenEsc = onEsc || null;
   };
-  UI.prototype.closeScreen = function () { if (this._keyCap) this._keyCap(); this._ld = null; this.screen.className = 'hidden'; this.screenEsc = null; this.screenRefresh = null; this.stageBg(null); };
+  UI.prototype.closeScreen = function () {
+    const ae = document.activeElement;
+    if (ae && ae.blur && (this.screen.contains(ae) || (ae.closest && ae.closest('.jbtn, #hud, #toolbar')))) ae.blur();
+    if (this._keyCap) this._keyCap(); this._ld = null; this.screen.className = 'hidden'; this.screenEsc = null; this.screenRefresh = null; this.stageBg(null);
+  };
   // 载入背景（v2.2）：所选城市的地图画面铺满全屏（模糊、提亮），载入卡片浮在上面；from 为选择地图里地图画面的位置，
   // 给出时由该处放大到全屏，否则直接淡入。src 为 null 时淡出
   UI.prototype.stageBg = function (src, from) {
@@ -2400,10 +2430,11 @@
     };
     const outside = function (e) { if (pop && !pop.contains(e.target) && !btn.contains(e.target)) close(false); };
     const away = function (e) { if (e && e.type === 'scroll' && pop && pop.contains(e.target)) return; close(false); };
-    let watch = 0;   // 所在界面重画、按钮被移走时一并收起
+    let watch = 0, scrollRaf = 0;   // 所在界面重画、按钮被移走时一并收起
     function close(focus) {
       if (!pop) return;
       clearInterval(watch);
+      if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       pop.remove(); pop = null;
       btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false');
       window.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', away); document.removeEventListener('scroll', away, true); document.removeEventListener('keydown', onKey, true);
@@ -2434,7 +2465,8 @@
       pop.style.top = ((up ? r.top - ht - 4 : r.bottom + 4) / z) + 'px';
       if (up) pop.classList.add('up');
       btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
-      window.addEventListener('pointerdown', outside, true); window.addEventListener('resize', away); document.addEventListener('scroll', away, true); document.addEventListener('keydown', onKey, true);
+      window.addEventListener('pointerdown', outside, true); window.addEventListener('resize', away); document.addEventListener('keydown', onKey, true);
+      scrollRaf = requestAnimationFrame(function () { scrollRaf = 0; if (pop) document.addEventListener('scroll', away, true); });
       watch = setInterval(function () { if (!btn.isConnected) close(false); }, 250);
       reveal(pop.querySelector('.dd-o.on') || pop.querySelector('.dd-o'));
       snd('soft');
@@ -2515,6 +2547,7 @@
           row('sun', '主题', seg('theme', [['light', '浅色', 'sun'], ['dark', '深色', 'moon'], ['auto', '跟随系统']], function () { self.renderThemeBtns(); })),
           row('expand', '界面大小', seg('uiScale', [[0.9, '小'], [1, '标准'], [1.15, '大']])),
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
+          row('sparkle', '轻量界面', toggle('reducedBlur'), '关闭实时毛玻璃模糊效果，改用清爽磨砂卡片，可降低显卡负载、发热与耗电'),
           group('地图'),
           row('view3d', '画质', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
           row('label', '地图标注', seg('labels', [['all', '全部'], ['stations', '仅车站'], ['none', '关闭']])),
@@ -3054,12 +3087,14 @@
         return x;
       }, other.length <= 8, 'tasks'));
     }
+    const contBtn = h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); } }, '继续');
     const card = h('div', { class: 'card jr' },
       h('div', { class: 'card-head' }, h('span', { class: 'badge ' + (r.failed ? 'b-red' : 'b-green') }, ic(r.failed ? 'error' : 'report')), h('div', { class: 'grow' }, h('h2', null, r.failed ? '推进中止：经营挑战失败' : '推进完成'), h('div', { class: 'tiny muted' }, r.from[0] + '年' + r.from[1] + '月 → ' + r.to[0] + '年' + r.to[1] + '月 · ' + months + ' 个月' + (evs.length ? ' · ' + evs.length + ' 件大事' : ''))),
         h('button', { class: 'iconbtn', 'data-tip': '关闭', 'data-key': 'Esc', onclick: function () { self.closeScreen(); } }, ic('close'))),
       h('div', { class: 'jr-scroll' }, tl, parts),
-      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openStats(); } }, ic('chart'), '查看统计'), h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); } }, '继续')));
+      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openStats(); } }, ic('chart'), '查看统计'), contBtn));
     this.openScreen(card, function () { self.closeScreen(); });
+    requestAnimationFrame(function () { if (contBtn.isConnected) contBtn.focus({ preventScroll: true }); });
   };
   UI.prototype.showFailure = function (f) {
     const g = this.g(), self = this;

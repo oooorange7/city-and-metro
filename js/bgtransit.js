@@ -13,16 +13,25 @@
   const pick = function (a) { return a[Math.floor(Math.random() * a.length)]; };
   const rkey = function () { const m = CM.curMap ? CM.curMap() : null; return (m && REGION_KEY[m.region]) || 'cn'; };
 
-  // 铁路：原网页范围中的地面路段（至少500m，保留香港等小图的分段）（隧道不画；高速铁路与新线按开通年份）
-  function railRoutes(year) {
+  // 铁路：原网页范围中的地面路段（至少500m，保留香港等小图的分段）（隧道不画；高速铁路与新线按开通年份）；玩家接管的区段从路段里剔除
+  function railRoutes(year, taken) {
     const D = CM.DATA, out = [];
     for (const r of (CM.Geo && CM.Geo.rail) || []) {
       if ((r.flags & 2) || (r.year && year < r.year) || ((r.flags & 16) && year < (D.hsrYear || 2009))) continue;
-      const p = r.p, pts = [];
-      for (let i = 0; i + 1 < p.length; i += 2) pts.push([p[i], p[i + 1]]);
-      if (pts.length < 2) continue;
-      const cum = U.cumLen(pts), total = cum[cum.length - 1];
-      if (total >= 2) out.push({ pts: pts, cum: cum, total: total, hsr: !!(r.flags & 16) });
+      const p = r.p; let pts = [];
+      const flush = function () {
+        if (pts.length >= 2) { const cum = U.cumLen(pts), total = cum[cum.length - 1]; if (total >= 2) out.push({ pts: pts, cum: cum, total: total, hsr: !!(r.flags & 16), key: pts[0][0].toFixed(2) + ',' + pts[0][1].toFixed(2) + ':' + total.toFixed(1) }); }
+        pts = [];
+      };
+      const n = p.length / 2;
+      for (let i = 0; i < n; i++) {
+        const x = p[2 * i], y = p[2 * i + 1];
+        if (!taken) { pts.push([x, y]); continue; }
+        if (i + 1 >= n) { const dx = x - p[2 * i - 2], dy = y - p[2 * i - 1]; if (taken.has(x, y, dx, dy)) flush(); else pts.push([x, y]); continue; }
+        const dx = p[2 * i + 2] - x, dy = p[2 * i + 3] - y, m = Math.max(1, Math.ceil(Math.hypot(dx, dy) * 4));
+        for (let k = 0; k < m; k++) { const px = x + dx * k / m, py = y + dy * k / m; if (taken.has(px, py, dx, dy)) flush(); else pts.push([px, py]); }
+      }
+      flush();
     }
     out.sort(function (a, b) { return b.total - a.total; });
     return out.slice(0, 40);
@@ -78,15 +87,18 @@
   };
   // 年份或地图变化时调整列车与渡轮的数量
   BG.sync = function (g) {
-    const D = CM.DATA, y = g.clock.y, t = g.year(), key = (CM.mapId || '') + ':' + y + ':' + g.city.N + ':' + (CM.BgNet?.keyAt(t) || '');
+    const D = CM.DATA, y = g.clock.y, t = g.year(), taken = CM.Takeover && CM.Takeover.takenRail ? CM.Takeover.takenRail(g.net) : null;
+    const key = (CM.mapId || '') + ':' + y + ':' + g.city.N + ':' + (CM.BgNet?.keyAt(t) || '') + ':' + (taken ? taken.sig : '');
     if (key === BG.key && BG.city === g.city) return;
     if (BG.city !== g.city) { BG.trains = []; BG.boats = []; }
     BG.city = g.city;
     BG.key = key;
     const rk = rkey(), bg = CM.Eras && CM.Eras.bg ? CM.Eras.bg(g.year()) : null, share = bg ? bg.share : 0;
-    BG.routes = railRoutes(y);
+    const oldRoutes = BG.routes;
+    BG.routes = railRoutes(y, taken);
+    const idx = new Map(BG.routes.map(function (r, i) { return [r.key, i]; }));
+    BG.trains = BG.trains.filter(function (tr) { const o = oldRoutes[tr.r], i = o ? idx.get(o.key) : undefined; if (i == null) return false; tr.r = i; return true; });
     const nT = BG.routes.length ? Math.min(BG.routes.length * 2, Math.round(3 + 30 * share)) : 0;
-    BG.trains = BG.trains.filter(function (t) { return t.r < BG.routes.length; });
     while (BG.trains.length < nT) BG.trains.push(newTrain(BG.routes, rk));
     for (let i = nT; i < BG.trains.length; i++) BG.trains[i].out = true;   // 多出的列车驶到线路尽头后不再出现
     // 渡轮：航线按年份出现；船数随背景交通比重相对开局时的变化增减（至少一艘）

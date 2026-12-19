@@ -653,15 +653,15 @@
               const w = W(); const f = g.model.freqAt(ri, w);
               const re = mnet.rideEdge[ri];
               let mx = 0; for (let q = 0; q < re.length; q++) mx = Math.max(mx, g.model.edgeLoadAt(re[q], w));
-              const capT = g.model.capOf(ri, mnet), capH = f * capT, fp = (g.model.fleetOf(mnet) || [])[ri];
+              const capT = g.model.capOf(ri, mnet), capH = f * capT, fp = (g.model.fleetOf(mnet) || [])[ri], cyc = (fp && fp.cycleSec) || r.cycleSec;
               // 配车：全日各时段所需列车的最大值，以及本时段的依据（站数、站距、客流）；有车队时为配属列车数（v2.5）
-              let fleet = 0; for (let p = 0; p < 4; p++) fleet = Math.max(fleet, Math.ceil(r.cycleSec * g.model.live.per[p].freq[ri] / 3600));
+              let fleet = 0; for (let p = 0; p < 4; p++) fleet = Math.max(fleet, Math.ceil(cyc * g.model.live.per[p].freq[ri] / 3600));
               const ns = r.stIdx.length, sp = r.lenM / 1000 / Math.max(1, r.loop ? ns : ns - 1);
-              const floor = CM.Model.serviceFloor(r, w.p0), byLoad = mx / (capT * CFG.metro.targetLF);
+              const floor = CM.Model.serviceFloor(r, w.p0, cyc), byLoad = mx / (capT * CFG.metro.targetLF);
               rows.innerHTML = '';
               rows.appendChild(self.kv([
                 ['当前发车', f > 0 ? U.fmtNum(f, 1) + ' 列/小时（间隔 ' + U.fmtNum(60 / f, 1) + ' 分钟）' : '停运（06:00–24:00 运营）'],
-                ['运行列车', f > 0 ? Math.ceil(r.cycleSec / (3600 / f)) * (r.loop ? 2 : 1) + ' 列（周转 ' + Math.round(r.cycleSec / 60) + ' 分钟）' : '—'],
+                ['运行列车', f > 0 ? Math.ceil(cyc / (3600 / f)) * (r.loop ? 2 : 1) + ' 列（周转 ' + Math.round(cyc / 60) + ' 分钟）' : '—'],
                 ['配属列车', fp ? (fp.avail[0] + (r.loop ? fp.avail[1] : 0)) + ' 列（车队，见「列车运营」）' : fleet + ' 列（全日各时段所需的最大值）'],
                 ['配车依据', ns + ' 站 · 平均站距 ' + U.fmtNum(sp, 1) + ' km → 最低 ' + U.fmtNum(floor, 1) + ' 列/时；客流需要 ' + U.fmtNum(byLoad, 1) + ' 列/时' + (byLoad > floor ? '（按客流）' : '（按服务水平）')],
                 ['列车编组', fp && (fp.avail[0] || fp.avail[1]) ? '平均 ' + U.fmtNum(fp.cars, 1) + ' 节（最长 ' + r.cars + ' 节，受沿线最小车站限制），每列定员约 ' + U.fmtInt(capT) + ' 人' : r.cars + ' 节（受沿线最小车站限制），定员 ' + U.fmtInt(r.cap) + ' 人'],
@@ -863,7 +863,7 @@
       // 批量修改：本线全部车站或轨道
       el.appendChild(this.sec('ln-batch', '批量修改', '', function () {
         return h('div', null, h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px' } },
-          h('button', { class: 'btn sm', onclick: function () { self.setMulti({ stations: tp.stations.slice(), segs: [] }); } }, '选中本线全部车站（' + tp.stations.length + '）'),
+          h('button', { class: 'btn sm', onclick: function () { self.setMulti({ stations: tp.stations.slice(), segs: [], line: lid }); } }, '选中本线全部车站（' + tp.stations.length + '）'),
           h('button', { class: 'btn sm', onclick: function () { self.setMulti({ stations: [], segs: segs.map(function (s) { return s.id; }) }); } }, '选中本线全部轨道（' + segs.length + '）')),
           h('div', { class: 'note', style: { marginTop: '6px' } }, '也可以在地图上按住 Ctrl（或 Shift）点击多座车站或多段轨道进行多选。'));
       }));
@@ -901,6 +901,43 @@
     const net = g.draft ? g.draft.net : g.net, mc = CFG.metro, ord = ['S', 'M', 'L', 'XL', 'XXL'];
     const st = Array.from(mu.stations).filter(function (id) { return net.stations[id]; });
     const sg = Array.from(mu.segs).filter(function (id) { return net.segments[id]; });
+    const commPlat = !!(CM.Community && CM.Community.enabled(g));
+    const lineScope = mu.line && net.lines[mu.line] ? mu.line : null;
+    const stationCarsList = function (netObj, sid) {
+      const s = netObj.stations[sid];
+      if (!s) return [];
+      const lines = M.stationLines(netObj, sid);
+      if (lineScope && lines.includes(lineScope)) return [M.platformCars(s, lineScope)];
+      return lines.length ? lines.map(function (lid) { return M.platformCars(s, lid); }) : [M.platformCars(s)];
+    };
+    const stationNeedsPlat = function (netObj, sid, target) {
+      return stationCarsList(netObj, sid).some(function (c) { return c < target; });
+    };
+    const upgradeStationPlat = function (netObj, sid, target) {
+      const s = netObj.stations[sid];
+      if (!s) return;
+      const lines = M.stationLines(netObj, sid);
+      if (lineScope && lines.includes(lineScope)) {
+        if (M.platformCars(s, lineScope) < target) M.setPlatformCars(netObj, sid, lineScope, target);
+        return;
+      }
+      if (!lines.length) {
+        if (M.platformCars(s) < target) M.setPlatformCars(netObj, sid, null, target);
+        return;
+      }
+      if (lines.length === 1) {
+        if (M.platformCars(s, lines[0]) < target) M.setPlatformCars(netObj, sid, lines[0], target);
+        return;
+      }
+      if (lines.every(function (lid) { return M.platformCars(s, lid) <= target; }) &&
+          lines.some(function (lid) { return M.platformCars(s, lid) < target; })) {
+        M.setPlatformCars(netObj, sid, null, target);
+        return;
+      }
+      for (const lid of lines) {
+        if (M.platformCars(s, lid) < target) M.setPlatformCars(netObj, sid, lid, target);
+      }
+    };
     const el = h('div');
     const razing = this.tools && this.tools.tool === 'demolish';
     el.appendChild(h('div', { class: 'note' }, razing ? '已选 ' + st.length + ' 座车站、' + sg.length + ' 段轨道（地图上以红色标出）。Ctrl+点击增减，Shift+拖动框选更多。' : '已选 ' + st.length + ' 座车站、' + sg.length + ' 段轨道（地图上以蓝色标出）。按住 Ctrl 或 Shift 点击地图可继续添加或移除。'));
@@ -919,12 +956,24 @@
     // 混合属性
     const count = function (arr, key, names) { const m = {}; for (const x of arr) m[x[key]] = (m[x[key]] || 0) + 1; return Object.keys(m).map(function (k) { return names[k] + ' ' + m[k]; }).join(' · '); };
     if (st.length) el.appendChild(h('div', { class: 'small', style: { marginTop: '8px' } }, '车站规模：' + count(st.map(function (id) { return net.stations[id]; }), 'size', mc.sizeName)));
+    if (st.length && commPlat) {
+      const pm = { 4: 0, 6: 0, 8: 0 };
+      for (const id of st) {
+        const cs = stationCarsList(net, id);
+        const c = cs.length ? Math.min.apply(null, cs) : 6;
+        pm[c] = (pm[c] || 0) + 1;
+      }
+      const platSummary = [4, 6, 8].filter(function (k) { return pm[k] > 0; }).map(function (k) { return k + ' 节 ' + pm[k]; }).join(' · ');
+      el.appendChild(h('div', { class: 'small' }, (lineScope ? '站台长度（' + net.lines[lineScope].name + '）：' : '站台长度：') + platSummary));
+    }
     if (sg.length) el.appendChild(h('div', { class: 'small' }, '轨道建设方式：' + count(sg.map(function (id) { return net.segments[id]; }), 'type', mc.typeName)));
     const pv = h('div');
     const preview = function (label, fn, nChanged) {
       pv.innerHTML = '';
       if (!nChanged) { pv.appendChild(h('div', { class: 'callout info' }, label + '：所选对象均已满足，无需修改。')); return; }
-      const clone = M.clone(net); fn(clone);
+      const clone = M.clone(net);
+      if (CM.Community) CM.Community.freezePlatforms(clone);
+      fn(clone);
       const ev0 = g.draft ? g.draftEval() : { total: 0, conflicts: [] };
       const ev1 = M.evaluate(clone, g.net, g.city, g.clock.y);
       const fresh = ev1.conflicts.filter(function (c) { return !ev0.conflicts.some(function (o) { return o.msg === c.msg; }); });
@@ -942,6 +991,19 @@
           const n = st.filter(function (id) { return ord.indexOf(net.stations[id].size) < ord.indexOf(sz); }).length;
           return h('button', { onclick: function () { preview('统一升级为' + mc.sizeName[sz] + '车站', function (nn) { for (const id of st) { const s = nn.stations[id]; if (s && ord.indexOf(s.size) < ord.indexOf(sz)) s.size = sz; } }, n); } }, '至少' + mc.sizeName[sz] + '（' + n + '）');
         }))));
+      if (commPlat) {
+        const platScopeLabel = lineScope ? '（仅 ' + net.lines[lineScope].name + '，较长的站台保持不变）' : '（只升级，较长的站台保持不变）';
+        el.appendChild(h('div', { class: 'field', style: { marginTop: '10px' } }, h('label', null, '统一站台长度' + platScopeLabel),
+          h('div', { class: 'seg-ctl' }, [6, 8].map(function (cars) {
+            const n = st.filter(function (id) { return stationNeedsPlat(net, id, cars); }).length;
+            return h('button', { onclick: function () {
+              preview('统一升级站台至 ' + cars + ' 节' + (lineScope ? '（' + net.lines[lineScope].name + '）' : ''), function (nn) {
+                for (const id of st) upgradeStationPlat(nn, id, cars);
+                M.normalizeLevels(nn);
+              }, n);
+            } }, '至少 ' + cars + ' 节（' + n + '）');
+          }))));
+      }
     }
     if (sg.length) {
       el.appendChild(h('div', { class: 'field', style: { marginTop: '10px' } }, h('label', null, '统一轨道建设方式（按新建计费）'),
@@ -2111,12 +2173,13 @@
     const g = this.g(), T = g.tasks, self = this, ch = g.econ.mode === 'challenge';
     const ym = g.ym();
     const corp = !!(CM.Corp && CM.Corp.enabled(g));   // 政府合同（v2.5）：经营挑战的真实城市
-    let tab = id || this.taskTab || (g.tutorial ? 'active' : 'todo');
-    if (tab === 'ppp' && !corp) tab = 'active';
+    const todo = CM.Todo && !g.tutorial ? CM.Todo.count(g, this) : { n: 0, urgent: false };
+    let tab = id || this.taskTab || (g.tutorial ? 'active' : (todo.n ? 'todo' : 'active'));
+    if ((tab === 'ppp' && !corp) || (tab === 'todo' && g.tutorial)) tab = 'active';
     this.taskTab = tab;
     const el = h('div', { class: 'tk-page' });
     const tabs = [['active', '进行中', null, T.active.length], ['done', '已完成', null, T.done.length], ['failed', '未完成', null, T.failed.length]];
-    if (!g.tutorial || tab === 'todo') tabs.unshift(['todo', '待办']);
+    if (!g.tutorial) tabs.unshift(['todo', '待办', 'tasks', todo.n || null]);
     if (corp) tabs.push(['ppp', '合同', null, g.corp ? g.corp.tenders.length + g.corp.contracts.length : null]);
     const tabBar = this.pageTabs(tabs, tab, function (t) {
       self.taskTab = t; const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'tasks') top.id = t; self.renderPage(false); self.rBody.scrollTop = 0;
@@ -2126,7 +2189,10 @@
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
     if (tab === 'todo') {
-      this.taskInbox(body, g);
+      if (CM.Todo) {
+        body.appendChild(h('div', { class: 'note', style: { marginBottom: '8px' } }, '需要处理的事都在这里：任务临期、线路过载、招标与财政预警。处理完会自动消失，紧急的排在最前。'));
+        CM.Todo.render(this, g, body);
+      } else this.taskInbox(body, g);
       return { title: '任务', el };
     }
     const kindTag = function (t) { return t.kind === 'hist' ? h('span', { class: 'tag hist' }, '历史参考') : (t.kind === 'opt' || t.kind === 'offer' ? h('span', { class: 'tag opt' }, t.scenario ? '城市难题' : '可选挑战') : (t.cityId ? h('span', { class: 'tag est' }, '本城动态') : h('span', { class: 'tag info' }, '动态任务'))); };

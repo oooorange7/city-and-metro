@@ -7,7 +7,7 @@
   CM.Renderer.prototype.railDisplayH=function(h){return h<0?h*U.smooth(this.cam.under)*CM.RENDER_CONST.UNDER_DEPTH:h;};
   const stationBuild=UI.prototype.stationBuild;
   UI.prototype.stationBuild=function(id){
-    const el=stationBuild.call(this,id),ui=this,net=netOf(this.g()),s=net.stations[id],lines=M.stationLines(net,id),box=h('section',{class:'mg-platform-settings'},h('h3',null,'站台楼层与换乘'),note('地下 / 高架每层间距 7 m；站台重叠时可在交叠处上下换乘。地面仅一层。'));
+    const el=stationBuild.call(this,id),ui=this,net=netOf(this.g()),s=net.stations[id],lines=M.stationLines(net,id),box=h('section',{class:'mg-platform-settings'},h('h3',null,CM.icon('layers',16),'站台楼层与换乘'),note('地下 / 高架每层间距 7 m；站台重叠时可在交叠处上下换乘。地面仅一层。'));
     for(const lid of lines){const name=net.lines[lid].name,type=M.platType(s,lid),levels=h('div',{class:'seg-ctl',role:'group','aria-label':name+'站台楼层'});
       for(const deck of type==='surface'?[0]:[0,1,2,3]){const active=M.platDeck(s,lid)===deck,label=type==='surface'?'地面':(type==='underground'?'B':'L')+(deck+1);levels.append(h('button',{class:active?'on':'','aria-pressed':String(active),'data-deck':deck,onclick:()=>{if(!active)commit(ui,n=>C.setPlatformDeck(n,id,lid,deck));}},label));}
       box.append(h('div',{class:'mg-platform-level'},h('b',null,name),h('span',{class:'tiny muted'},M.deckName(s,lid)+' · 轨面 '+M.platElevation(s,lid)+' m'),levels));}

@@ -2,7 +2,7 @@
 // Metro Game community systems. Original City and Metro © VinsonFung; non-commercial only.
 (function (CM) {
   const C = CM.Community = {}, M = CM.Metro, U = CM.U, CFG = CM.CFG;
-  C.VERSION = '0.11.0'; C.SIZES = ['S', 'M', 'L', 'XL', 'XXL'];C.MANUAL_TRANSFER_M=800;
+  C.VERSION = '1.0.0'; C.SIZES = ['S', 'M', 'L', 'XL', 'XXL'];C.MANUAL_TRANSFER_M=800;
   CFG.saves.prefix='metro-game.community.';CFG.saves.dbName='metro-game-community';
   C.PROFILES = { easy: { name: '简单', service: 1.3, funds: 1.25 }, normal: { name: '一般', service: 1.1, funds: 1 }, hard: { name: '困难', service: 1, funds: .85 }, real: { name: '真实', service: .95, funds: .75 } };
   C.preferences = { profile: 'normal', finance: true, autoTransferM:250 };
@@ -89,7 +89,7 @@
   };
   C.serviceQuality=function(g){
     if(!g.fleet||!CM.Fleet)return 1;const plan=CM.Fleet.plan(g,{C:g.compiled}),lines=new Map(),hours=[2,9,2,5];
-    for(let i=0;i<g.compiled.routes.length;i++){const rt=g.compiled.routes[i],fp=plan[i],r=lines.get(rt.lineId)||{need:0,done:0};for(let p=0;p<4;p++){if(!rt.svc)r.need+=CM.Model.serviceFloor(rt,p)*hours[p]*rt.lenM*(rt.loop?2:1);for(let d=0;d<(rt.loop?2:1);d++){const n=fp.manual?fp.manual[d][p]:fp.avail[d];r.done+=n*3600/Math.max(1,rt.cycleSec)*hours[p]*rt.lenM;}}lines.set(rt.lineId,r);}
+    for(let i=0;i<g.compiled.routes.length;i++){const rt=g.compiled.routes[i],fp=plan[i],cyc=(fp&&fp.cycleSec)||rt.cycleSec,r=lines.get(rt.lineId)||{need:0,done:0};for(let p=0;p<4;p++){if(!rt.svc)r.need+=CM.Model.serviceFloor(rt,p,cyc)*hours[p]*rt.lenM*(rt.loop?2:1);for(let d=0;d<(rt.loop?2:1);d++){const n=fp.manual?fp.manual[d][p]:fp.avail[d];r.done+=n*3600/Math.max(1,cyc)*hours[p]*rt.lenM;}}lines.set(rt.lineId,r);}
     let total=0,served=0;for(const r of lines.values()){total+=r.need;served+=Math.min(r.need,r.done);}return total>0?served/total:1;
   };
   C.estimateGrant=function(g,y,m){const s=C.state(g.net),days=U.daysInMonth(y,m),quota=g.econ.grantFor(y,m),benchmark=C.referenceCost(g,days,y),actual=C.recurringRevenue(g,days),baseline=s.operatingBaseline&&s.operatingBaseline.y===y?s.operatingBaseline.revenuePerDay*days:0,revenue=Math.max(actual,baseline),profile=g.caps?{service:g.caps.subsidyRate}:C.PROFILES[s.profile]||C.PROFILES.normal,quality=C.serviceQuality(g);return{quota,benchmark,revenue,quality,support:Math.min(quota,Math.max(0,benchmark*profile.service-revenue))*quality};};

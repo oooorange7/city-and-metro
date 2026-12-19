@@ -8,13 +8,15 @@ City & Metro is a single-player metro planning and city management game for your
 
 **[Original game](https://city-and-metro.pages.dev)** · [Upstream repository](https://github.com/VinsonFung/city-and-metro) · [License](./LICENSE.txt)
 
-This is a non-commercial community edition of VinsonFung's City & Metro. Version **0.11.0** offers 24 maps.
+This is a non-commercial community edition of VinsonFung's City & Metro. Version **1.0.0** offers 24 maps.
 
 ## Community changes
 
 Build platforms for four-, six-, or eight-car trains and choose among five station hall sizes. Plan multilevel and cross-platform transfers, build transfer passages, and add park-and-ride and feeder buses. The community edition also adds project-specific capital funding and growth around served stations. Version 0.10.0 adds a task inbox, before-and-after ridership on existing lines, distance-based task issuance, and recovery from interrupted fast-forward settlement.
 
 Version 0.11.0 adds Chengdu, Chongqing, and Tianjin and expands Guangzhou–Foshan, Beijing, Shanghai, and other maps. Passengers can split across several routes. Players can set platform lengths per line, hold and drag to set a new platform's length and direction, and build manual transfer passages up to 800 m. Task deadlines account for when areas can be built in and when facilities open. Existing saves migrate on load.
+
+Version 1.0.0 consolidates desktop and mobile performance and stability improvements: discrete GPU preference on Windows desktop, idle/background frame throttling, inactive map geometry and thumbnail cache eviction, and rendering/worker optimizations. Gameplay and UI updates include menu background visuals, a task to-do inbox, batch station platform-length upgrades, and fixes for Spacebar fast-forward re-triggering, train speed caps matching rolling stock limits, optional task reward scaling, Newark Airport direct-walk distance calculation, `passOnly` outside-city track crossing support, and the missing New York West Bergen shoreline cells. The repository now also includes the Android landscape APK wrapper (`android/`, with touch and tablet keyboard/mouse support), updated Windows desktop wrapper (`desktop/`), and architecture documentation (`ARCHITECTURE.md`).
 
 ## Credits
 

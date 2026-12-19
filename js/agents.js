@@ -55,6 +55,7 @@
     this.cars = []; this.carIndex = new Map(); this.carOrder = []; this.carMoves = []; this.carMoveStamp = 0;
     this.peds = []; this.walkers = [];
     this.netRef = null;
+    this.timingVer = 0;
     this.treeMaps = new Map();
     this.seq = 0;
     this.fillPending = true;
@@ -62,7 +63,7 @@
   CM.Agents = Agents;
 
   // fillPending：读档、新开局或返回游戏后的第一次同步，按发车间隔把列车铺满全线（立即呈现稳定运行状态）
-  Agents.prototype.reset = function () { this.groups.clear(); this.trains = []; this.cars = []; this.carIndex.clear(); this.carOrder.length = this.carMoves.length = 0; this.peds = []; this.walkers = []; this.netRef = null; this.treeMaps.clear(); this.carBuckets = null; this.visibleRoads = null; this.roadRef = null; this.carPaths = new WeakMap(); this.roadEnds = null; this.screenRoads = null; this.crossings = null; this.tunCity = null; this.fillPending = true; this.linkInfo = null; this.carSpawnClock=this.pedSpawnClock=this.walkSpawnClock=0;this.trafficSample=null;this.turnCache=null; };
+  Agents.prototype.reset = function () { this.groups.clear(); this.trains = []; this.cars = []; this.carIndex.clear(); this.carOrder.length = this.carMoves.length = 0; this.peds = []; this.walkers = []; this.netRef = null; this.timingVer = 0; this.treeMaps.clear(); this.carBuckets = null; this.visibleRoads = null; this.roadRef = null; this.carPaths = new WeakMap(); this.roadEnds = null; this.screenRoads = null; this.crossings = null; this.tunCity = null; this.fillPending = true; this.linkInfo = null; this.carSpawnClock=this.pedSpawnClock=this.walkSpawnClock=0;this.trafficSample=null;this.turnCache=null; };
 
   Agents.prototype.update = function (dt, game, R) {
     const dtv = dt * game.visualRate() * CFG.time.visualPerSec;
@@ -70,7 +71,8 @@
     const model = game.model;
     const W = model.weights(game.clock.minute);
     this.W = W;
-    if (model.net !== this.netRef) this.syncNetwork(model.net);
+    const tv = model.net ? (model.net.timingVer || 0) : 0;
+    if (model.net !== this.netRef || tv !== this.timingVer) this.syncNetwork(model.net, model);
     this.updateTrains(dtv, dt, model, W);
     if (CM.BgTransit) CM.BgTransit.update(dt, game);   // 背景交通的列车与渡轮（只用于画面）
     if (!R.view) return;
@@ -93,21 +95,22 @@
     else { const tr = T - t; d = Lm - 0.5 * a * tr * tr; }
     return U.clamp(d / Lm, 0, 1);
   }
-  Agents.prototype.syncNetwork = function (net) {
+  Agents.prototype.syncNetwork = function (net, model) {
     this.netRef = net;
+    this.timingVer = net ? (net.timingVer || 0) : 0;
     const old = this.groups;
     this.groups = new Map();
     this.treeMaps.clear();
     if (!net) { for (const t of this.trains) t.dying = true; return; }
     const mc = CFG.metro, a = mc.accel;
-    const C = net.C;
+    const C = net.C, plan = model && model.fleetOf ? model.fleetOf(net) : null;
     for (let r = 0; r < C.routes.length; r++) {
-      const rt = C.routes[r], n = rt.stIdx.length;
+      const rt = C.routes[r], n = rt.stIdx.length, fp = plan && plan[r], legSec = (fp && fp.legSec) ? fp.legSec : rt.legSec;
       const dirs = rt.loop ? [0, 1] : [0];
       for (const dir of dirs) {
         const legs = [];
         const mk = function (k, rev, dwell) {
-          const Lm = rt.legLenM[k], T = rt.legSec[k];
+          const Lm = rt.legLenM[k], T = legSec[k];
           return { k: k, rev: rev, d0: rev ? rt.stopDist[k + 1] : rt.stopDist[k], d1: rev ? rt.stopDist[k] : rt.stopDist[k + 1], T: T, Lm: Lm, v: legSpeed(Lm, T, a), dwell: dwell };
         };
         if (!rt.loop) {
@@ -133,11 +136,18 @@
       const g = this.groups.get(t.gkey), lineId = t.g ? t.g.rt.lineId : null;
       if (!g || t.leg >= g.legs.length) { t.dying = true; if (lineId) refill.add(lineId); continue; }
       if (t.g && t.g !== g) {
-        const old = t.g;
+        const oldG = t.g, oldT = t.t;
+        if (t.leg < oldG.legs.length && t.leg < g.legs.length && oldG.legs[t.leg].k === g.legs[t.leg].k && oldG.legs[t.leg].rev === g.legs[t.leg].rev && t.t > 0 && t.t < oldG.legs[t.leg].T) {
+          t.t = t.t * (g.legs[t.leg].T / oldG.legs[t.leg].T);
+        }
         this.trainWorld(t, tmp); t.g = g; this.trainWorld(t, tmp2);
-        if (Math.hypot(tmp.x - tmp2.x, tmp.y - tmp2.y) > 0.3) { t.g = old; t.dying = true; refill.add(lineId); continue; }
+        if (Math.hypot(tmp.x - tmp2.x, tmp.y - tmp2.y) > 0.3) { t.g = oldG; t.t = oldT; t.dying = true; refill.add(lineId); continue; }
       }
       t.g = g;
+      if (model && plan && plan[g.r]) {
+        const fp = plan[g.r], us = fp.units[g.rt.loop ? g.dir : 0];
+        if (us && us.length && !us.some(function (u) { return u.m === t.mdl; })) this.dress(t, model);
+      }
     }
     if (refill.size) this.groups.forEach(function (g) { if (refill.has(g.rt.lineId)) g.refill = true; });
   };

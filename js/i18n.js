@@ -17,7 +17,7 @@
   function initNames(){
     if(namesReady||!CM.MAPS)return;namesReady=true;
     for(const m of Object.values(CM.MAPS)){
-      const list=[...(m.geo.names||[]),...(m.data.landmarks||[]).map(x=>x.name),...(m.data.regions||[]).flatMap(x=>[x.name,...(x.streets||[]),...(x.district||[])]),...(m.data.facilities||[]).flatMap(x=>[x.n,x.label]),...((m.data.bgViz&&m.data.bgViz.ferries)||[]).map(x=>x.name),...(m.data.districtLabels||[]).map(x=>x[0]),...Object.keys(m.data.roadYears||{}),...Object.keys(m.data.bridgeYears||{}),...(m.data.places||[]).map(x=>Array.isArray(x)?x[0]:x.name)];
+      const list=[...((m.geo&&m.geo.names)||[]),...(m.data.landmarks||[]).map(x=>x.name),...(m.data.regions||[]).flatMap(x=>[x.name,...(x.streets||[]),...(x.district||[])]),...(m.data.facilities||[]).flatMap(x=>[x.n,x.label]),...((m.data.bgViz&&m.data.bgViz.ferries)||[]).map(x=>x.name),...(m.data.districtLabels||[]).map(x=>x[0]),...Object.keys(m.data.roadYears||{}),...Object.keys(m.data.bridgeYears||{}),...(m.data.places||[]).map(x=>Array.isArray(x)?x[0]:x.name)];
       if(m.data.defaultRegion)list.push(m.data.defaultRegion.name);
       for(const task of m.data.histTasks||[])for(const anchor of task.anchors||[])list.push(anchor.name);
       for(const raw of list)if(typeof raw==='string')for(const s of new Set([raw,raw.replace(/（.*?）/g,'').trim()]))if(hasHan(s)&&s.length>1&&s.length<80&&!en[s]){
@@ -99,7 +99,7 @@
     if(typeof document==='undefined')return;document.documentElement.lang=language;document.documentElement.dataset.language=language;
     localize(document.body);document.title=text('城市与地铁')+(CM.Community?' · Metro Game 社区版':'');invalidate();for(const f of listeners)f(language);
   }
-  CM.I18n={text,get:()=>language,apply,localize,name:nameEnglish,search:s=>(String(s)+' '+text(String(s))).toLowerCase(),on(fn){listeners.add(fn);return()=>listeners.delete(fn);},missing:()=>[...missing]};
+  CM.I18n={text,get:()=>language,apply,localize,refreshNames:()=>{namesReady=false;},name:nameEnglish,search:s=>(String(s)+' '+text(String(s))).toLowerCase(),on(fn){listeners.add(fn);return()=>listeners.delete(fn);},missing:()=>[...missing]};
   if(typeof document==='undefined')return;
   // Translate newly constructed controls before callers measure or attach them.
   const h=CM.U.h;CM.U.h=function(){const el=h.apply(this,arguments);localize(el);return el;};

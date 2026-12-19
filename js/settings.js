@@ -7,6 +7,7 @@
     lighting: true, // Directional light for Canvas ground and buildings.
     stationModels: true, // Canvas station architecture and decoration in 2.5D.
     immersive: false, // 城市中隐藏界面；键位和触屏按钮均可恢复。
+    reducedBlur: false, // 关闭实时毛玻璃，降低 GPU 负荷与发热。
     theme: 'auto',        // light | dark | auto（跟随系统）
     uiScale: 1,           // 界面大小
     labels: 'all',        // 地图标注：all 全部 | stations 仅车站 | none 关闭
@@ -38,6 +39,7 @@
   cur.colorBlind = cur.colorBlind === true;
   if (!['auto','standard','high'].includes(cur.gfx)) cur.gfx='auto';
   cur.immersive = cur.immersive === true;
+  cur.reducedBlur = cur.reducedBlur === true;
   if (!['km', 'deg'].includes(cur.gridUnit)) cur.gridUnit = 'km';
   if (!['zh-CN', 'zh-TW', 'en'].includes(cur.language)) cur.language = 'zh-CN';
   const recent = function (v) { return Array.isArray(v) ? v.filter(function (c) { return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c); }).map(function (c) { return c.toLowerCase(); }).filter(function (c, i, a) { return a.indexOf(c) === i; }).slice(0, 8) : []; };
@@ -57,7 +59,7 @@
     all: function () { return Object.assign({}, cur); },
     set: function (k, v) {
       if (k === 'language' && !['zh-CN', 'zh-TW', 'en'].includes(v)) v = 'zh-CN';
-      if (k === 'colorBlind' || k === 'immersive') v = v === true;
+      if (k === 'colorBlind' || k === 'immersive' || k === 'reducedBlur') v = v === true;
       if (k === 'recentColors') v = recent(v);
       if (cur[k] === v) return;
       cur[k] = v; save();
@@ -79,6 +81,7 @@
       if (!k || k === 'theme') { if (CM.setTheme) CM.setTheme(Settings.resolvedTheme()); else root.dataset.theme = Settings.resolvedTheme(); }
       if (CM.R && (!k || k === 'lighting')) { CM.R.clearImages(); CM.R.dropThemeStash(); CM.R.clearFacilitySprites(); CM.R.overviewStale = true; }
       if (!k || k === 'uiScale') root.style.setProperty('--uiz', String(Settings.scale()));
+      if (!k || k === 'reducedBlur') root.dataset.reducedBlur = cur.reducedBlur ? 'true' : 'false';
       if (!k || k === 'colorBlind') {
         root.dataset.colorBlind = String(cur.colorBlind);
         if (CM.R) { CM.R.heatKey = ''; CM.R.heatLayers.clear(); CM.R._cgBmp = null; CM.R.labelImage = null; }
